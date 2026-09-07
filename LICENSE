@@ -1,0 +1,30 @@
+CAH Mobile — licensing
+
+This project contains two distinct layers with different licenses:
+
+1. Application code (everything in server/, public/, scripts/)
+   Written for this project. You may use, modify, and share it freely.
+
+2. Card content (data/cards.json and any card text displayed by the app)
+   "Cards Against Humanity" text content is © Cards Against Humanity LLC,
+   released under the Creative Commons BY-NC-SA 2.0 license:
+   https://creativecommons.org/licenses/by-nc-sa/2.0/
+
+   Card data was sourced from the community project
+   "json-against-humanity" (https://github.com/crhallberg/json-against-humanity),
+   which mirrors that same licensed content.
+
+What this means in practice:
+
+- The app must remain NON-COMMERCIAL. You may not sell it, charge for
+  access, run ads against it, or bundle it into a paid product, because
+  the card content is CC BY-NC-SA ("NonCommercial-ShareAlike").
+- Derivative works that include the card content must credit
+  Cards Against Humanity LLC, license the combined work under the same
+  CC BY-NC-SA 2.0 terms, and indicate any changes.
+- This is an unofficial fan-made client. It is not endorsed by,
+  sponsored by, or affiliated with Cards Against Humanity LLC.
+
+If you ever want to commercialize a similar game, replace data/cards.json
+with your own (or appropriately licensed) card content and keep the CAH
+deck out of it.

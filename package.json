@@ -1,0 +1,25 @@
+{
+  "name": "cah-mobile",
+  "version": "1.0.0",
+  "description": "Mobile-first Cards Against Humanity clone — play over LAN or the internet",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "build-cards": "node scripts/build-cards.js",
+    "smoke": "node scripts/smoke-test.js",
+    "agent-smoke": "BASE=http://localhost:3000 node scripts/agent-smoke.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5"
+  },
+  "license": "MIT",
+  "private": true,
+  "devDependencies": {
+    "socket.io-client": "^4.8.3"
+  }
+}

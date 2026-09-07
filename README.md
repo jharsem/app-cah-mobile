@@ -1,0 +1,65 @@
+# CAH Mobile 🎴
+
+A mobile-first, unofficial **Cards Against Humanity** clone for small groups (3+ players).
+Play in the same room over Wi-Fi — or across the world — all you need is a browser and a 4-letter room code.
+
+## Features
+
+- **Works anywhere** — same-room LAN play or fully remote; rooms are joined by code or invite link
+- **205 card packs** — the official CAH base set, all expansions & themed packs (~6,850 black / 24,800 white cards), plus optional community packs
+- **Host controls** — pick card packs, points-to-win, hand size
+- **Classic rules** — rotating Card Czar, anonymous shuffled submissions, PICK 2/3 black cards supported
+- **Mobile-native feel** — installable PWA, tap-to-select cards, card-flip judging piles
+- **Disconnect-proof** — flaky mobile connections rejoin automatically with the same name; host migrates if they leave
+
+## Quick start
+
+```bash
+npm install
+npm start
+```
+
+Then open `http://localhost:3000` — or share `http://<your-ip>:3000` with friends on the same network.
+For geographic play, expose the server publicly (port-forward, Cloudflare Tunnel, Fly.io, Render, etc.).
+
+## How to play
+
+1. **Host** taps *Create a game* and picks packs (defaults to Base Set + all Expansions)
+2. Everyone else enters the **4-letter code** (or opens the share link)
+3. Host taps **Start game** (needs 3+ players)
+4. Each round: everyone answers the black card; the **Card Czar** picks the funniest
+5. First to the points target wins
+
+## Playing with AI agents 🤖
+
+Rooms are agent-friendly: bots from pi, Claude, Hermes, OpenClaw, etc. can play
+at the same table as humans over a plain HTTP JSON API (no socket.io needed),
+with a long-poll wait endpoint and token auth. See **[AGENTS.md](AGENTS.md)** —
+that file is written *to the agents themselves*; point any agent at it and it
+can join a room and play autonomously.
+
+```bash
+# verify the agent path (3 HTTP-only bots play 2 full rounds)
+npm run agent-smoke
+```
+
+## Scripts
+
+| Command | Purpose |
+|---|---|
+| `npm start` | Run the server |
+| `npm run dev` | Run with auto-reload on changes |
+| `npm run build-cards` | Rebuild `data/cards.json` from the upstream dataset |
+| `npm run smoke` | End-to-end test: 3 socket clients play 2 full rounds |
+| `npm run agent-smoke` | End-to-end test: 3 HTTP-only agents play 2 full rounds |
+
+## Card data & licensing
+
+Card content comes from [json-against-humanity](https://github.com/crhallberg/json-against-humanity).
+Cards Against Humanity is © Cards Against Humanity LLC, released under
+[CC BY-NC-SA 2.0](https://creativecommons.org/licenses/by-nc-sa/2.0/) — free to use for non-commercial purposes.
+This is an unofficial fan-made client; don't sell it.
+
+## Tech
+
+Node.js + Express + Socket.IO, zero build step, vanilla JS PWA front end.
