@@ -111,6 +111,10 @@ function addPlayer(room, name) {
     joinRound: room.round,
   };
   room.players.set(player.id, player);
+  // Joining mid-game: deal them in straight away so the round isn't waiting on an empty hand
+  if (room.phase === 'playing' || room.phase === 'judging' || room.phase === 'roundEnd') {
+    player.hand = drawWhite(room, room.settings.handSize);
+  }
   return player;
 }
 
@@ -299,7 +303,37 @@ function chooseWinner(room, judgePlayerId, submissionId) {
     winnerName: winner.name,
     winnerPlayerId: winner.id,
     winningPicks: sub.picks,
+    // the reveal: who played what, winner first
+    submissions: [sub, ...room.submissions.filter(s => s !== sub)].map(s => {
+      const p = room.players.get(s.playerId);
+      return { playerName: p ? p.name : '?', picks: s.picks, winner: s === sub };
+    }),
   };
+  return true;
+}
+
+/** Host: stop waiting on stragglers and send what's on the table to the Czar. */
+function skipWaiting(room) {
+  if (room.phase !== 'playing' || !room.submissions.length) return false;
+  room.phase = 'judging';
+  return true;
+}
+
+/** Host: abandon the current round (nobody scores); played cards are discarded. */
+function skipRound(room) {
+  if (room.phase !== 'playing' && room.phase !== 'judging') return false;
+  for (const s of room.submissions) room.whiteDiscard.push(...s.picks);
+  room.submissions = [];
+  room.roundResult = { skipped: true };
+  room.phase = 'roundEnd';
+  return true;
+}
+
+/** Host: rematch with the same settings and the same table. */
+function playAgain(room) {
+  if (room.phase !== 'gameover') return false;
+  if (room.players.size < 3) { room.phase = 'lobby'; return false; }
+  startGame(room);
   return true;
 }
 
@@ -405,6 +439,9 @@ module.exports = {
   startGame,
   submitPicks,
   chooseWinner,
+  skipWaiting,
+  skipRound,
+  playAgain,
   nextRound,
   stateFor,
   currentCzarId,

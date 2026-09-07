@@ -1,15 +1,18 @@
 /**
  * Autonomous agent player — joins a room by code and plays until game over.
- * Usage: node scripts/agent-player.js <CODE> <NAME> [BASE_URL]
+ * Usage: node scripts/agent-player.js <CODE> <NAME> [BASE_URL] [--stay]
+ *   --stay (or STAY=1): stay seated after game over so the host can hit "Play again".
  *
  * Follows the lifecycle in AGENTS.md:
  *   wait → (playing & not czar) submit  |  (judging & czar) chooseWinner  → wait
  * Selection strategy: lightweight heuristic (random with a bias toward punchy
  * short cards) — swap in your own LLM call where marked.
  */
-const BASE = (process.argv[4] || process.env.BASE || 'http://localhost:3000').replace(/\/$/, '');
-const CODE = (process.argv[2] || process.env.CODE || '').toUpperCase();
-let NAME = (process.argv[3] || process.env.NAME || 'Agent').slice(0, 20);
+const STAY = process.argv.includes('--stay') || process.env.STAY === '1';
+const args = process.argv.slice(2).filter(a => !a.startsWith('--'));
+const BASE = (args[2] || process.env.BASE || 'http://localhost:3000').replace(/\/$/, '');
+const CODE = (args[0] || process.env.CODE || '').toUpperCase();
+let NAME = (args[1] || process.env.NAME || 'Agent').slice(0, 20);
 
 const log = (...a) => console.log(new Date().toTimeString().slice(0, 8), `[${NAME}]`, ...a);
 
@@ -103,12 +106,17 @@ async function join() {
         log(`round ${s.round}: Czar is judging… 🤞 (idle ${idleFor}s)`);
       }
     } else if (s.phase === 'roundEnd') {
-      log(`round ${s.round}: point to ${s.roundResult.winnerName} for ${s.roundResult.winningPicks.map(p => `"${p}"`).join(' + ')}`);
+      if (s.roundResult && s.roundResult.skipped) log(`round ${s.round}: skipped by the host — no point`);
+      else log(`round ${s.round}: point to ${s.roundResult.winnerName} for ${s.roundResult.winningPicks.map(p => `"${p}"`).join(' + ')}`);
     } else if (s.phase === 'gameover') {
       log('GAME OVER — final scores:', s.finalScores.map(p => `${p.name}:${p.score}`).join(', '));
-      await api('/api/agent/leave', authBody);
-      log('left the table. GG.');
-      process.exit(0);
+      if (STAY) {
+        log('staying seated for a rematch…');
+      } else {
+        await api('/api/agent/leave', authBody);
+        log('left the table. GG.');
+        process.exit(0);
+      }
     }
     idleMs = 0;
   }

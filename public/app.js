@@ -35,7 +35,8 @@
       let i = 0;
       body = esc(black.t).replace(/_+/g, () => {
         const f = fills && fills[i];
-        const txt = f ? esc(f) : '_';
+        // a card dropped into a blank loses its trailing full stop (CAH house style)
+        const txt = f ? esc(f.replace(/\.$/, '')) : '_';
         i++;
         return `<span class="blank${f ? ' filled' : ''}">${txt || '_'}</span>`;
       });
@@ -46,7 +47,7 @@
     } else {
       body = esc(black.t) + (fills ? fills.map(f => `<div class="blank filled">${esc(f)}</div>`).join('') : '');
     }
-    return `<div class="black-card"><div class="blanks">${body}</div>${pick > 1 ? `<span class="pick">PICK ${pick}</span>` : ''}</div>`;
+    return `<div class="black-card${pick > 1 ? ' has-pick' : ''}"><div class="blanks">${body}</div>${pick > 1 ? `<span class="pick">PICK ${pick}</span>` : ''}</div>`;
   }
 
   // ---------------- pack picker ----------------
@@ -134,7 +135,11 @@
         <span class="nm">${esc(p.name)}${state.you && p.id === state.you.id ? ' <span class="tag">(you)</span>' : ''}</span>
         ${p.id === state.hostId ? '<span class="tag host">Host</span>' : ''}
         <span class="dot ${p.connected ? '' : 'off'}"></span>
+        ${isHost && p.id !== state.you.id ? `<button class="kick" data-kick="${p.id}" title="Remove player">✕</button>` : ''}
       </li>`).join('');
+    ul.querySelectorAll('[data-kick]').forEach(btn => btn.addEventListener('click', () => {
+      socket.emit('kickPlayer', { playerId: btn.dataset.kick }, (res) => { if (res && res.error) toast(res.error, true); });
+    }));
     $('#player-count').textContent = state.players.length;
 
     $('#host-settings').classList.toggle('hidden', !isHost);
@@ -205,10 +210,43 @@
   }
 
   const amCzar = () => state.you && state.you.isCzar;
+  const amHost = () => state.you && state.hostId === state.you.id;
+
+  /** Host-only escape hatches for a stalled table. Returns HTML; call bindHostControls() after inserting. */
+  function hostControlsHTML() {
+    if (!amHost()) return '';
+    if (state.phase === 'playing') {
+      const waiting = state.expectedSubmissions - state.submissionCount;
+      if (waiting <= 0) return '';
+      return state.submissionCount > 0
+        ? `<div class="host-controls"><button class="btn ghost" data-host="skipWaiting">Skip waiting (${waiting} still to play)</button></div>`
+        : `<div class="host-controls"><button class="btn ghost" data-host="skipRound">Skip this round</button></div>`;
+    }
+    if (state.phase === 'judging' && !amCzar()) {
+      return `<div class="host-controls"><button class="btn ghost" data-host="skipRound">Czar asleep? Skip this round</button></div>`;
+    }
+    return '';
+  }
+  function bindHostControls() {
+    document.querySelectorAll('[data-host]').forEach(btn => btn.addEventListener('click', () => {
+      socket.emit(btn.dataset.host, {}, (res) => { if (res && res.error) toast(res.error, true); });
+    }));
+  }
+
+  /** The reveal: every answer with its author, winner first. */
+  function revealHTML(r) {
+    if (!r || !r.submissions) return '';
+    return `<div class="reveal">${r.submissions.map(s => `
+      <div class="reveal-row ${s.winner ? 'win' : ''}">
+        <div class="who">${s.winner ? '🏆 ' : ''}${esc(s.playerName)}</div>
+        <div class="cards">${s.picks.map(t => `<div class="white-card">${esc(t)}</div>`).join('')}</div>
+      </div>`).join('')}</div>`;
+  }
 
   function renderPlaying() {
     $('#submission-area').innerHTML = scoreStrip();
     const czar = amCzar();
+    $('#view-game').classList.toggle('compact', !czar && !state.mySubmission);
 
     if (czar) {
       $('#black-card-area').innerHTML = blackCardHTML(state.black);
@@ -222,7 +260,8 @@
             <span class="nm">${esc(p.name)}</span>
             ${p.submitted ? '<span class="tag host">played ✓</span>' : '<span class="tag">thinking…</span>'}</li>`).join('')}
           </ul>
-        </div>`;
+        </div>${hostControlsHTML()}`;
+      bindHostControls();
       return;
     }
 
@@ -232,7 +271,9 @@
       $('#game-status').textContent = 'Nice. Waiting for the rest…';
       $('#play-area').innerHTML = `<div class="submitted-face">${state.mySubmission.picks.map(t =>
         `<div class="white-card">${esc(t)}</div>`).join('')}</div>
-        <div class="hint center">You played ${state.mySubmission.picks.length} card${state.mySubmission.picks.length > 1 ? 's' : ''}. Hang tight.</div>`;
+        <div class="hint center">You played ${state.mySubmission.picks.length} card${state.mySubmission.picks.length > 1 ? 's' : ''}. Hang tight.</div>
+        ${hostControlsHTML()}`;
+      bindHostControls();
       return;
     }
 
@@ -248,7 +289,8 @@
       </div>
       <button id="btn-submit" class="btn primary" disabled>
         Play ${selected.length ? `(${selected.length}/${pick})` : ''}
-      </button>`;
+      </button>${hostControlsHTML()}`;
+    bindHostControls();
 
     document.querySelectorAll('#play-area .white-card').forEach(el => {
       el.addEventListener('click', () => {
@@ -286,6 +328,7 @@
   }
 
   function renderJudging() {
+    $('#view-game').classList.remove('compact');
     $('#submission-area').innerHTML = scoreStrip();
     $('#black-card-area').innerHTML = blackCardHTML(state.black);
 
@@ -305,9 +348,8 @@
           if (openedPiles.has(sid)) return; // already open; must use button
           openedPiles.add(sid);
           el.classList.add('open');
-          const back = el.querySelector('.back');
-          back.insertAdjacentHTML('beforeend', `<button class="btn primary choose" style="width:100%;margin-top:10px;padding:9px;font-size:14px;">Choose this</button>`);
-          back.querySelector('.choose').addEventListener('click', (ev) => {
+          el.insertAdjacentHTML('beforeend', `<button class="btn primary choose">Choose this</button>`);
+          el.querySelector('.choose').addEventListener('click', (ev) => {
             ev.stopPropagation();
             socket.emit('chooseWinner', { submissionId: sid }, (res) => {
               if (res && res.error) toast(res.error, true);
@@ -321,27 +363,33 @@
         // table-read mode: everyone sees the anonymized submissions
         $('#game-status').textContent = 'All submissions are on the table — the Card Czar is picking…';
         $('#play-area').innerHTML = `<div class="piles">${state.submissions.map(s =>
-          `<div class="pile open static"><div class="back">${s.picks.map(t => esc(t)).join('<br/><br/>')}</div></div>`).join('')}</div>`;
+          `<div class="pile open static"><div class="back">${s.picks.map(t => esc(t)).join('<br/><br/>')}</div></div>`).join('')}</div>${hostControlsHTML()}`;
       } else {
         $('#game-status').textContent = 'The Card Czar is judging…';
-        $('#play-area').innerHTML = `<div class="hint center">🤞 Fingers crossed.</div>`;
+        $('#play-area').innerHTML = `<div class="hint center">🤞 Fingers crossed.</div>${hostControlsHTML()}`;
       }
+      bindHostControls();
     }
   }
 
   function renderRoundEnd() {
     const r = state.roundResult;
+    $('#view-game').classList.remove('compact');
     $('#submission-area').innerHTML = scoreStrip();
-    $('#black-card-area').innerHTML = blackCardHTML(state.black, r ? r.winningPicks : []);
-    if (r) {
-      $('#game-status').innerHTML = `<div class="winner-banner"><div class="line">Point goes to</div>
-        <div class="who">${esc(r.winnerName)}</div></div>
-        <div class="combo">${r.winningPicks.map(t => `<div class="white-card">${esc(t)}</div>`).join('')}</div>`;
+    if (r && r.skipped) {
+      $('#black-card-area').innerHTML = blackCardHTML(state.black);
+      $('#game-status').innerHTML = `<div class="winner-banner"><div class="line">Round skipped</div><div class="who">No point awarded</div></div>`;
+    } else {
+      $('#black-card-area').innerHTML = blackCardHTML(state.black, r ? r.winningPicks : []);
+      if (r) {
+        $('#game-status').innerHTML = `<div class="winner-banner"><div class="line">Point goes to</div>
+          <div class="who">${esc(r.winnerName)}</div></div>`;
+      }
     }
-    const isHost = state.you && state.hostId === state.you.id;
-    $('#play-area').innerHTML = isHost
+    const isHost = amHost();
+    $('#play-area').innerHTML = revealHTML(r) + (isHost
       ? `<button id="btn-next" class="btn primary big">Next round →</button>`
-      : `<div class="hint center">Waiting for the host to deal the next round…</div>`;
+      : `<div class="hint center">Waiting for the host to deal the next round…</div>`);
     if (isHost) $('#btn-next').addEventListener('click', () => {
       socket.emit('nextRound', {}, (res) => { if (res && res.error) toast(res.error, true); });
     });
@@ -355,20 +403,29 @@
     $('#round-banner').classList.remove('hidden');
     $('#game-status').innerHTML = `<div class="winner-banner"><div class="line">Game over — the winner is</div>
       <div class="who">🏆 ${esc(state.finalScores[0].name)}</div></div>`;
+    $('#view-game').classList.remove('compact');
     $('#submission-area').innerHTML = scoreStrip();
-    const isHost = state.you && state.hostId === state.you.id;
+    const isHost = amHost();
     $('#play-area').innerHTML = `
+      ${revealHTML(r)}
       <div class="panel slim"><h2>Final scores</h2>
         <ul class="player-list">${state.finalScores.map((p, i) => `
           <li><span class="avatar">${i + 1}</span>
           <span class="nm">${esc(p.name)}</span>
-          <span class="tag host">${p.score} points</span></li>`).join('')}
+          <span class="tag host">${p.score} point${p.score === 1 ? '' : 's'}</span></li>`).join('')}
         </ul>
       </div>
-      ${isHost ? `<button id="btn-lobby" class="btn big" style="width:100%;margin-top:12px;">Back to lobby</button>` : ''}`;
-    if (isHost) $('#btn-lobby').addEventListener('click', () => {
-      socket.emit('backToLobby', {}, (res) => { if (res && res.error) toast(res.error, true); });
-    });
+      ${isHost ? `<button id="btn-again" class="btn primary big" style="margin-top:12px;">Play again</button>
+                  <button id="btn-lobby" class="btn big" style="margin-top:10px;">Back to lobby</button>`
+               : '<div class="hint center">Waiting for the host…</div>'}`;
+    if (isHost) {
+      $('#btn-again').addEventListener('click', () => {
+        socket.emit('playAgain', {}, (res) => { if (res && res.error) toast(res.error, true); });
+      });
+      $('#btn-lobby').addEventListener('click', () => {
+        socket.emit('backToLobby', {}, (res) => { if (res && res.error) toast(res.error, true); });
+      });
+    }
   }
 
   // ---------------- socket wiring ----------------
@@ -386,6 +443,12 @@
   });
 
   socket.on('connect_error', () => toast('Connection lost — reconnecting…', true));
+  socket.on('kicked', () => {
+    clearSession();
+    state = null;
+    show('#view-home');
+    showHomeError('The host removed you from the game.');
+  });
 
   // ---------------- session persistence (survives reloads & reconnects) ----------------
   let session = null;

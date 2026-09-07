@@ -154,6 +154,38 @@ io.on('connection', (socket) => {
     broadcast(room);
   });
 
+  function hostAction(name, fn) {
+    socket.on(name, (data, ack) => {
+      const { room, player } = roomAndPlayer();
+      if (!room || !player || room.hostId !== player.id) return ack && ack({ error: 'Only the host can do that.' });
+      const err = fn(room, player, data || {});
+      if (err) return ack && ack({ error: err });
+      ack && ack({ ok: true });
+      broadcast(room);
+    });
+  }
+
+  hostAction('skipWaiting', (room) => game.skipWaiting(room) ? null : 'Nothing on the table yet.');
+  hostAction('skipRound', (room) => game.skipRound(room) ? null : 'No round to skip.');
+  hostAction('playAgain', (room) => game.playAgain(room) ? null : 'Need at least 3 players for a rematch.');
+  hostAction('kickPlayer', (room, host, { playerId }) => {
+    const target = room.players.get(String(playerId || ''));
+    if (!target) return 'Player not found.';
+    if (target.id === host.id) return 'You cannot kick yourself.';
+    if (target.socketId) {
+      const s = io.sockets.sockets.get(target.socketId);
+      if (s) {
+        s.emit('kicked');
+        s.leave(room.code);
+        s.data.roomCode = null;
+        s.data.playerId = null;
+      }
+    }
+    game.removePlayer(room, target.id);
+    if (room.players.size < 3 && room.phase !== 'lobby' && room.phase !== 'gameover') room.phase = 'lobby';
+    return null;
+  });
+
   socket.on('nextRound', (data, ack) => {
     const { room, player } = roomAndPlayer();
     if (!room || !player || room.hostId !== player.id) return ack && ack({ error: 'Only the host can continue.' });

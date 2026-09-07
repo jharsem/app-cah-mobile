@@ -1,5 +1,5 @@
-/* Minimal cache-first service worker for offline shell */
-const CACHE = 'cah-v1';
+/* Network-first service worker: always pick up new app code, fall back to the cached shell offline */
+const CACHE = 'cah-v2';
 const SHELL = ['/', '/style.css', '/app.js', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (e) => {
@@ -17,10 +17,10 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   if (e.request.url.includes('/socket.io') || e.request.url.includes('/api/')) return;
   e.respondWith(
-    caches.match(e.request).then(cached => cached || fetch(e.request).then(res => {
+    fetch(e.request).then(res => {
       const copy = res.clone();
       caches.open(CACHE).then(c => c.put(e.request, copy)).catch(() => {});
       return res;
-    }).catch(() => cached))
+    }).catch(() => caches.match(e.request))
   );
 });

@@ -211,6 +211,22 @@ router.post('/nextRound', (req, res) => {
   res.json(payload(room, a.player));
 });
 
+function hostAction(path, fn, failMsg) {
+  router.post(path, (req, res) => {
+    const room = findRoom(req.body && req.body.code);
+    if (!room) return res.status(404).json({ ok: false, error: 'Room not found.' });
+    const a = auth(room, req.body.playerId, req.body.token);
+    if (a.error) return res.status(a.status).json({ ok: false, error: a.error });
+    if (room.hostId !== a.player.id) return res.status(403).json({ ok: false, error: 'Only the host can do that.' });
+    if (!fn(room)) return res.status(400).json({ ok: false, error: failMsg });
+    emit.broadcastRoom(room);
+    res.json(payload(room, a.player));
+  });
+}
+hostAction('/skipWaiting', game.skipWaiting, 'Nothing on the table yet (or not in the playing phase).');
+hostAction('/skipRound', game.skipRound, 'No round in progress to skip.');
+hostAction('/playAgain', game.playAgain, 'Not at game over, or fewer than 3 players seated.');
+
 router.post('/backToLobby', (req, res) => {
   const room = findRoom(req.body && req.body.code);
   if (!room) return res.status(404).json({ ok: false, error: 'Room not found.' });

@@ -27,7 +27,7 @@ body {
   overscroll-behavior-y: none;
 }
 
-#app { height: 100%; }
+#app { height: 100%; height: 100dvh; }
 
 /* ---------- views ---------- */
 .view { display: none; height: 100%; flex-direction: column; }
@@ -119,6 +119,15 @@ input:focus { border-color: var(--accent); }
 .check-row b { color: var(--text); }
 
 /* ---------- game ---------- */
+#view-game { overflow: hidden; }
+#view-game .table { flex-shrink: 0; }
+#view-game #submission-area { flex-shrink: 0; }
+#view-game #play-area { flex: 1; min-height: 0; overflow-y: auto; }
+#view-game.compact .black-card { font-size: 16px; min-height: 0; padding: 12px 14px 22px; }
+#view-game.compact .black-card.has-pick { padding-bottom: 38px; }
+.black-card .pick { bottom: 6px; font-size: 11px; }
+#view-game.compact .table { padding-top: 10px; }
+
 .round-banner { background: var(--accent); color: var(--accent-ink); text-align: center; font-weight: 800; padding: 6px; font-size: 13px; }
 .table { padding: 14px 14px 4px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 
@@ -151,7 +160,7 @@ input:focus { border-color: var(--accent); }
 #play-area { padding: 8px 14px calc(18px + var(--safe-bottom)); }
 #play-area .hand {
   display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px;
-  max-height: 46vh; overflow-y: auto; padding-bottom: 8px;
+  padding-bottom: 8px;
 }
 #play-area .hand .white-card { min-height: 92px; }
 .white-card.selected { border-color: var(--accent); transform: translateY(-6px); box-shadow: 0 10px 22px rgba(255,207,77,.25); }
@@ -162,23 +171,25 @@ input:focus { border-color: var(--accent); }
   width: 20px; height: 20px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
 }
 #play-area .btn.primary { width: 100%; margin-top: 12px; }
+#play-area #btn-submit { position: sticky; bottom: 0; box-shadow: 0 -8px 16px var(--bg); }
 
 #submission-area { padding: 0 14px; }
 .submitted-face { display: flex; gap: 8px; justify-content: center; margin-bottom: 8px; }
 .submitted-face .white-card { width: 46%; min-height: 70px; display: flex; flex-direction: column; justify-content: flex-end; }
 
 /* face-down submission piles for czar */
-.piles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.piles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
 .pile {
   background: #1e1e25; border: 1px solid var(--line); border-radius: 12px;
-  min-height: 110px; display: flex; align-items: flex-end; justify-content: center;
+  min-height: 110px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
   cursor: pointer; transition: transform .12s, border-color .12s;
-  position: relative;
+  position: relative; padding-bottom: 6px;
 }
+.pile .choose { width: 88%; margin: 2px 0 4px; padding: 9px; font-size: 14px; }
 .pile:active { transform: scale(.97); }
 .pile .back {
   background: var(--white-card); color: #111; width: 88%; border-radius: 10px;
-  padding: 10px; font-size: 13.5px; font-weight: 700; margin: 6px;
+  padding: 10px; font-size: 14px; font-weight: 700; margin: 6px 6px 4px;
   box-shadow: 0 5px 14px rgba(0,0,0,.5); display: none;
 }
 .pile.open { border-color: var(--accent); }
@@ -195,6 +206,20 @@ input:focus { border-color: var(--accent); }
 .winner-banner .who { font-size: 24px; font-weight: 800; color: var(--accent); }
 .combo { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; padding: 10px 14px; }
 .combo .white-card { width: auto; max-width: 100%; }
+
+/* ---------- reveal (who played what) ---------- */
+.reveal { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.reveal-row { display: flex; gap: 10px; align-items: flex-start; background: var(--bg-soft); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; }
+.reveal-row .who { flex: 0 0 84px; font-weight: 700; font-size: 13px; color: var(--muted); padding-top: 8px; overflow-wrap: anywhere; }
+.reveal-row .cards { flex: 1; display: flex; flex-wrap: wrap; gap: 6px; }
+.reveal-row .cards .white-card { font-size: 13.5px; padding: 8px 10px; box-shadow: none; }
+.reveal-row.win { border-color: var(--accent); }
+.reveal-row.win .who { color: var(--accent); }
+
+.host-controls { text-align: center; margin-top: 10px; }
+.host-controls .btn.ghost { color: var(--muted); font-size: 13px; text-decoration: underline; }
+.player-list .kick { background: transparent; border: none; color: var(--muted); font-size: 16px; padding: 2px 6px; cursor: pointer; }
+.player-list .kick:active { color: var(--danger); }
 
 /* ---------- scores strip ---------- */
 .scores-strip { display: flex; gap: 8px; overflow-x: auto; padding: 4px 14px 8px; margin: 0 -14px; }
@@ -230,7 +255,7 @@ input:focus { border-color: var(--accent); }
 
 @media (min-width: 700px) {
   #play-area .hand { grid-template-columns: repeat(3, 1fr); }
-  .piles { grid-template-columns: repeat(4, 1fr); }
+  .piles { grid-template-columns: repeat(3, 1fr); }
   .modal { align-items: center; }
   .modal-box { border-radius: 18px; padding-bottom: 18px; }
 }

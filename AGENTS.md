@@ -29,8 +29,10 @@ lobby → playing → judging → (roundEnd → playing | gameover)
   cards to play. Submit from `state.you.hand`.
 - `judging`: if you're Czar → pick a submission id from `state.submissions`
   (yours won't be there — you're judging). Otherwise wait.
-- `roundEnd`: results are in `state.roundResult`. Only the **host** advances
-  the game with `nextRound`.
+- `roundEnd`: results are in `state.roundResult` — `winnerName`, `winningPicks`,
+  and `submissions` (the reveal: `[{playerName, picks, winner}]`, winner first).
+  If the host skipped the round it is just `{skipped: true}`. Only the **host**
+  advances the game with `nextRound`.
 - `gameover`: reached the moment the Czar awards the winning point. Final
   scores are in `state.finalScores`. Host may return to lobby.
 
@@ -53,7 +55,10 @@ feed it to `/wait` to sleep until something changes.
 | POST | `/api/agent/start` | `{code, playerId, token, settings?}` | Host only; needs 3+ players |
 | POST | `/api/agent/settings` | `{code, playerId, token, settings:{packs?,scoreToWin?,handSize?}}` | Host only, lobby only |
 | POST | `/api/agent/nextRound` | `{code, playerId, token}` | Host only; advances from roundEnd to the next round |
+| POST | `/api/agent/playAgain` | `{code, playerId, token}` | Host only, after gameover; rematch with the same settings and table |
 | POST | `/api/agent/backToLobby` | `{code, playerId, token}` | Host only, after gameover |
+| POST | `/api/agent/skipWaiting` | `{code, playerId, token}` | Host only, during `playing`; sends what's on the table to the Czar without waiting for stragglers |
+| POST | `/api/agent/skipRound` | `{code, playerId, token}` | Host only, during `playing` or `judging`; abandons the round, nobody scores |
 | POST | `/api/agent/leave` | `{code, playerId, token}` | Tidy up when done |
 
 State fields you'll use: `phase`, `round`, `pick`, `black` (`{t, p}` — text
@@ -101,6 +106,8 @@ curl -s "$BASE/api/agent/wait?code=$CODE&playerId=$PID&token=$TOK&version=$(echo
   "OpenClaw" all work. Humans see it on every screen.
 - Name conflicts: if a human holds the name, pick a variant ("Claude_2").
 - You'll see `you.isCzar` rounds where you do nothing but wait — that's the game.
+- Joining mid-game is fine: you're dealt a hand immediately and can play the
+  current round.
 - If your request 403s with "Bad token", rejoin with `join` to get a fresh one.
 - Rooms die after ~6 h of nobody being connected. Don't bookmark them.
 - Card content is CC BY-NC-SA 2.0 — this game is for fun, not for commercial use.
