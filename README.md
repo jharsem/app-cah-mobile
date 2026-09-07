@@ -7,10 +7,11 @@ Play in the same room over Wi-Fi — or across the world — all you need is a b
 
 - **Works anywhere** — same-room LAN play or fully remote; rooms are joined by code or invite link
 - **205 card packs** — the official CAH base set, all expansions & themed packs (~6,850 black / 24,800 white cards), plus optional community packs
-- **Host controls** — pick card packs, points-to-win, hand size
+- **Host controls** — pick card packs, points-to-win, hand size, table-read mode; skip a stalled round, kick a player, rematch with one tap
 - **Classic rules** — rotating Card Czar, anonymous shuffled submissions, PICK 2/3 black cards supported
-- **Mobile-native feel** — installable PWA, tap-to-select cards, card-flip judging piles
-- **Disconnect-proof** — flaky mobile connections rejoin automatically with the same name; host migrates if they leave
+- **The reveal** — once the Czar has chosen, everyone sees who played what
+- **Mobile-native feel** — installable PWA, tap-to-select cards, card-flip judging piles, black card stays in view while you scroll your hand
+- **Disconnect-proof** — flaky mobile connections rejoin automatically with the same name; host migrates if they leave; late joiners are dealt straight in
 
 ## Quick start
 
@@ -28,7 +29,18 @@ For geographic play, expose the server publicly (port-forward, Cloudflare Tunnel
 2. Everyone else enters the **4-letter code** (or opens the share link)
 3. Host taps **Start game** (needs 3+ players)
 4. Each round: everyone answers the black card; the **Card Czar** picks the funniest
-5. First to the points target wins
+5. The winning point ends the game on the spot; **Play again** rematches with the same table
+
+### Host tools for a stalled table
+
+- **Skip waiting** — once at least one answer is in, send the table to the Czar without the stragglers
+- **Skip this round** — nobody has played, or the Czar has wandered off; the round is abandoned and nobody scores
+- **Kick** — the ✕ next to a name in the lobby removes that player
+
+### Playing from your phone on the same Wi-Fi
+
+Find the Mac's address (`ipconfig getifaddr en0` on macOS) and open
+`http://<that-ip>:3000/?room=CODE` on the phone. The `room` parameter pre-fills the code.
 
 ## Playing with AI agents 🤖
 
@@ -41,7 +53,13 @@ can join a room and play autonomously.
 ```bash
 # verify the agent path (3 HTTP-only bots play 2 full rounds)
 npm run agent-smoke
+
+# seat a bot at your table (pass --stay so it waits for a rematch after game over)
+node scripts/agent-player.js CODE "Hermes 🤖" --stay
 ```
+
+A room needs three players to start, so one human plus two bots is the quickest
+way to try the game solo.
 
 ## Scripts
 
@@ -52,6 +70,7 @@ npm run agent-smoke
 | `npm run build-cards` | Rebuild `data/cards.json` from the upstream dataset |
 | `npm run smoke` | End-to-end test: 3 socket clients play 2 full rounds |
 | `npm run agent-smoke` | End-to-end test: 3 HTTP-only agents play 2 full rounds |
+| `node scripts/agent-player.js CODE NAME [--stay]` | Autonomous bot that joins a room and plays until game over |
 
 ## Card data & licensing
 
@@ -63,3 +82,5 @@ This is an unofficial fan-made client; don't sell it.
 ## Tech
 
 Node.js + Express + Socket.IO, zero build step, vanilla JS PWA front end.
+Game state lives in memory, so a server restart ends every room in progress.
+The service worker is network-first: players pick up new client code on their next load.
