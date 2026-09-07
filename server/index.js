@@ -21,6 +21,11 @@ const HOST = process.env.HOST || '0.0.0.0';
 
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
+app.get('/api/version', (req, res) => {
+  res.set('Cache-Control', 'no-cache');
+  res.json({ version: require('../package.json').version });
+});
+
 app.get('/api/packs', (req, res) => {
   res.set('Cache-Control', 'public, max-age=86400');
   res.json({ groups: game.getGroupLabels(), packs: game.getAvailablePacks() });

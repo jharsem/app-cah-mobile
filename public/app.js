@@ -485,6 +485,8 @@
     if (state) toast('Connection lost — reconnecting…', true);
   });
 
+  fetch('/api/version').then(r => r.json()).then(v => { if (v.version) $('#app-version').textContent = 'v' + v.version; }).catch(() => {});
+
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
   }

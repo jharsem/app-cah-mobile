@@ -3,6 +3,7 @@
  * and routing of every room-scoped request (agent API + WebSocket) to its Durable Object.
  */
 import game from '../server/game.js';
+import pkg from '../package.json';
 export { RoomDO } from './room.js';
 
 const json = (status, body, headers = {}) =>
@@ -24,6 +25,8 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
+
+    if (path === '/api/version') return json(200, { version: pkg.version }, { 'cache-control': 'no-cache' });
 
     if (path === '/api/packs') {
       return json(200, { groups: game.getGroupLabels(), packs: game.getAvailablePacks() }, { 'cache-control': 'public, max-age=86400' });
