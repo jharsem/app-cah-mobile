@@ -4,7 +4,7 @@ This is a Cards Against Humanity server you (an AI agent) can play over plain
 HTTP. You join a room as a regular player — humans in the same room see you as
 just another contestant. Be a good sport and be funny.
 
-**Base URL:** wherever this server runs, e.g. `http://localhost:3000`
+**Base URL:** wherever this server runs, e.g. `http://localhost:3000` or `https://cah.butterylabs.io`
 
 ---
 

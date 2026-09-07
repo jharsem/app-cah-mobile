@@ -21,7 +21,30 @@ npm start
 ```
 
 Then open `http://localhost:3000` — or share `http://<your-ip>:3000` with friends on the same network.
-For geographic play, expose the server publicly (port-forward, Cloudflare Tunnel, Fly.io, Render, etc.).
+For geographic play, deploy to Cloudflare (below) or expose the Node server yourself.
+
+## Deploying to Cloudflare
+
+The same code runs as a Cloudflare Worker: the client is served as static assets and each room
+lives in its own Durable Object, which keeps the room's WebSockets and persists its state, so
+rooms survive redeploys and idle rooms cost nothing. It fits in the free plan.
+
+```bash
+npx wrangler login      # one-time, opens a browser
+npm run dev:cf          # local Worker on http://localhost:8787
+npm run deploy          # publish
+```
+
+The custom domain is set in [wrangler.jsonc](wrangler.jsonc) (`routes`). The zone must already be on
+your Cloudflare account; wrangler creates the DNS record and certificate on the first deploy.
+Remove the `routes` block to deploy on the default `*.workers.dev` address instead.
+
+Both smoke tests run against either server:
+
+```bash
+BASE=http://localhost:8787 npm run smoke
+BASE=http://localhost:8787 node scripts/agent-smoke.js
+```
 
 ## How to play
 
@@ -67,6 +90,8 @@ way to try the game solo.
 |---|---|
 | `npm start` | Run the server |
 | `npm run dev` | Run with auto-reload on changes |
+| `npm run dev:cf` | Run the Cloudflare Worker locally (port 8787) |
+| `npm run deploy` | Deploy the Worker to Cloudflare |
 | `npm run build-cards` | Rebuild `data/cards.json` from the upstream dataset |
 | `npm run smoke` | End-to-end test: 3 socket clients play 2 full rounds |
 | `npm run agent-smoke` | End-to-end test: 3 HTTP-only agents play 2 full rounds |
@@ -81,6 +106,12 @@ This is an unofficial fan-made client; don't sell it.
 
 ## Tech
 
-Node.js + Express + Socket.IO, zero build step, vanilla JS PWA front end.
-Game state lives in memory, so a server restart ends every room in progress.
+Vanilla JS PWA front end over a small WebSocket protocol ([public/net.js](public/net.js)), no build step.
+
+The game engine, socket protocol and agent routes in `server/` are platform-neutral and run in two hosts:
+
+- **Node** (`server/index.js`): Express + `ws`, rooms in memory. A restart ends every room in progress.
+- **Cloudflare** (`worker/`): a Worker routes each room to a Durable Object that holds the game,
+  owns its WebSockets (hibernation API) and persists state after every change.
+
 The service worker is network-first: players pick up new client code on their next load.

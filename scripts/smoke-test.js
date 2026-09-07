@@ -1,13 +1,15 @@
 /**
- * End-to-end gameplay smoke test: 3 clients, one full round + a PICK 2 check.
+ * End-to-end gameplay smoke test: 3 clients, two full rounds. Uses the same WebSocket
+ * client the browser does, so it runs unchanged against `npm start` and `wrangler dev`.
+ *   BASE=http://localhost:8787 npm run smoke
  */
-const { io } = require('socket.io-client');
+const createSocket = require('../public/net.js');
 
-const URL = 'http://localhost:3000';
+const BASE = process.env.BASE || 'http://localhost:3000';
 const PACKS = []; // empty -> server falls back to base set
 
 function client(name) {
-  const s = io(URL, { transports: ['websocket'] });
+  const s = createSocket(BASE);
   s.name = name;
   s.states = [];
   s.on('state', (st) => { s.states.push(st); s.last = st; });

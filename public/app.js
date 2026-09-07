@@ -1,7 +1,7 @@
 /* CAH Mobile — client */
 (() => {
   const $ = (sel) => document.querySelector(sel);
-  const socket = io();
+  const socket = createSocket();
   let state = null;
   let selected = [];          // ordered white card texts for current pick
   let openedPiles = new Set(); // submission ids the czar revealed

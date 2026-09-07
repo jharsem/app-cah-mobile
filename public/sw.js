@@ -1,6 +1,6 @@
 /* Network-first service worker: always pick up new app code, fall back to the cached shell offline */
 const CACHE = 'cah-v2';
-const SHELL = ['/', '/style.css', '/app.js', '/manifest.json', '/icon.svg'];
+const SHELL = ['/', '/style.css', '/net.js', '/app.js', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

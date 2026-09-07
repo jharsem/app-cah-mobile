@@ -2,7 +2,7 @@
  * Game engine — rooms, players, deck management, round flow.
  * Pure state + pure-ish logic; transport lives in index.js.
  */
-const crypto = require('crypto');
+const { randomInt, randomHex } = require('./rand');
 
 const cards = require('../data/cards.json');
 
@@ -26,13 +26,18 @@ const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no ambiguous 0/O/1/I
 const rooms = new Map();
 
 function newId() {
-  return crypto.randomBytes(8).toString('hex');
+  return randomHex(8);
+}
+
+function randomCode() {
+  let code = '';
+  for (let j = 0; j < 4; j++) code += CODE_CHARS[randomInt(CODE_CHARS.length)];
+  return code;
 }
 
 function makeCode() {
   for (let i = 0; i < 50; i++) {
-    let code = '';
-    for (let j = 0; j < 4; j++) code += CODE_CHARS[crypto.randomInt(CODE_CHARS.length)];
+    const code = randomCode();
     if (!rooms.has(code)) return code;
   }
   // vanishingly unlikely
@@ -42,7 +47,7 @@ function makeCode() {
 function shuffle(arr) {
   const a = arr.slice();
   for (let i = a.length - 1; i > 0; i--) {
-    const j = crypto.randomInt(i + 1);
+    const j = randomInt(i + 1);
     [a[i], a[j]] = [a[j], a[i]];
   }
   return a;
@@ -62,8 +67,8 @@ function getRoom(code) {
   return rooms.get(code);
 }
 
-function createRoom(hostName) {
-  const code = makeCode();
+/** Build a room object without registering it anywhere (the Durable Object host owns its own). */
+function newRoom(code) {
   const room = {
     code,
     createdAt: Date.now(),
@@ -80,9 +85,16 @@ function createRoom(hostName) {
     whiteDeck: [],
     blackDeck: [],
     whiteDiscard: [],
+    deckGen: 0,              // bumps whenever a deck changes; lets hosts persist decks only when needed
     lastActivity: Date.now(),
   };
-  rooms.set(code, room);
+  return room;
+}
+
+/** Node host: allocate a code and register the room in the in-memory map. */
+function createRoom() {
+  const room = newRoom(makeCode());
+  rooms.set(room.code, room);
   return room;
 }
 
@@ -124,7 +136,7 @@ function removePlayer(room, playerId) {
   const midRound = room.phase === 'playing' || room.phase === 'judging';
   const wasCzar = midRound && currentCzarId(room) === playerId;
   // Return hand to discard so cards aren't lost
-  room.whiteDiscard.push(...p.hand);
+  discard(room, p.hand);
   room.players.delete(playerId);
   // Keep the rotation pointer on the same player when someone earlier in the order leaves
   const orderIdx = room.czarOrder.indexOf(playerId);
@@ -172,6 +184,13 @@ function buildDecks(room) {
   room.blackDeck = shuffle([...blackSet.values()]);
   room.whiteDeck = shuffle([...whiteSet]);
   room.whiteDiscard = [];
+  room.deckGen++;
+}
+
+function discard(room, texts) {
+  if (!texts.length) return;
+  room.whiteDiscard.push(...texts);
+  room.deckGen++;
 }
 
 function drawWhite(room, n) {
@@ -184,6 +203,7 @@ function drawWhite(room, n) {
     }
     out.push(room.whiteDeck.pop());
   }
+  if (out.length) room.deckGen++;
   return out;
 }
 
@@ -198,6 +218,7 @@ function drawBlack(room) {
     }
     room.blackDeck = shuffle([...blackSet.values()]);
   }
+  room.deckGen++;
   return room.blackDeck.pop();
 }
 
@@ -228,7 +249,7 @@ function startGame(room, settings) {
   buildDecks(room);
   room.round = 0;
   room.czarOrder = [...room.players.keys()];
-  room.czarIdx = crypto.randomInt(Math.max(1, room.czarOrder.length));
+  room.czarIdx = randomInt(Math.max(1, room.czarOrder.length));
   room.phase = 'lobby';
   for (const p of room.players.values()) { p.score = 0; p.hand = []; p.submitted = false; p.isCzar = false; }
   startRound(room);
@@ -322,7 +343,7 @@ function skipWaiting(room) {
 /** Host: abandon the current round (nobody scores); played cards are discarded. */
 function skipRound(room) {
   if (room.phase !== 'playing' && room.phase !== 'judging') return false;
-  for (const s of room.submissions) room.whiteDiscard.push(...s.picks);
+  discard(room, room.submissions.flatMap(s => s.picks));
   room.submissions = [];
   room.roundResult = { skipped: true };
   room.phase = 'roundEnd';
@@ -335,6 +356,102 @@ function playAgain(room) {
   if (room.players.size < 3) { room.phase = 'lobby'; return false; }
   startGame(room);
   return true;
+}
+
+/** Host: drop back to the lobby (keeps players and scores on screen until the next start). */
+function backToLobby(room) {
+  room.phase = 'lobby';
+  room.black = null;
+  room.roundResult = null;
+  room.submissions = [];
+  for (const p of room.players.values()) { p.hand = []; p.submitted = false; p.isCzar = false; }
+  return true;
+}
+
+/** Host: change settings while in the lobby. Returns an error string or null. */
+function updateSettings(room, s) {
+  if (room.phase !== 'lobby') return 'Settings can only change in the lobby.';
+  s = s || {};
+  if (Array.isArray(s.packs)) {
+    const valid = new Set(cards.packs.map(p => p.id));
+    room.settings.packs = [...new Set(s.packs.map(Number).filter(n => valid.has(n)))];
+  }
+  if (s.scoreToWin !== undefined) room.settings.scoreToWin = clampInt(s.scoreToWin, 1, 50, DEFAULT_SETTINGS.scoreToWin);
+  if (s.handSize !== undefined) room.settings.handSize = clampInt(s.handSize, 4, 20, DEFAULT_SETTINGS.handSize);
+  if (s.revealSubmissions !== undefined) room.settings.revealSubmissions = !!s.revealSubmissions;
+  return null;
+}
+
+// ---------------------------------------------------------------- persistence (Durable Object host)
+
+const TRANSIENT = new Set(['connected', 'socketId', 'conn']);
+
+/**
+ * Split a room into a small "meta" blob (written on every change) and a "decks" blob
+ * (written only when deckGen moves). Decks are stored as indices into the selected packs'
+ * card lists, which is ~20x smaller than the card text.
+ */
+function serialize(room) {
+  const idx = deckIndex(room.settings.packs);
+  const players = [...room.players.values()].map(p => {
+    const o = {};
+    for (const k of Object.keys(p)) if (!TRANSIENT.has(k)) o[k] = p[k];
+    return o;
+  });
+  const meta = {};
+  for (const k of Object.keys(room)) {
+    if (k === 'players' || k === 'whiteDeck' || k === 'blackDeck' || k === 'whiteDiscard') continue;
+    meta[k] = room[k];
+  }
+  meta.players = players;
+  const decks = {
+    white: room.whiteDeck.map(t => idx.white.get(t)),
+    black: room.blackDeck.map(c => idx.black.get(c.t + '\u0000' + c.p)),
+    discard: room.whiteDiscard.map(t => idx.white.get(t)),
+  };
+  return { meta, decks, deckGen: room.deckGen };
+}
+
+function deserialize(meta, decks) {
+  const room = newRoom(meta.code);
+  for (const k of Object.keys(meta)) if (k !== 'players') room[k] = meta[k];
+  room.players = new Map();
+  for (const p of meta.players) room.players.set(p.id, { ...p, connected: false, socketId: null });
+  if (decks) {
+    const lists = deckLists(room.settings.packs);
+    room.whiteDeck = decks.white.map(i => lists.white[i]).filter(t => t !== undefined);
+    room.blackDeck = decks.black.map(i => lists.black[i]).filter(c => c !== undefined);
+    room.whiteDiscard = decks.discard.map(i => lists.white[i]).filter(t => t !== undefined);
+  }
+  return room;
+}
+
+const deckListCache = new Map();
+/** Ordered, de-duplicated card lists for a pack selection (same order buildDecks uses). */
+function deckLists(packIds) {
+  const key = packIds.join(',');
+  if (deckListCache.has(key)) return deckListCache.get(key);
+  const blackSet = new Map();
+  const whiteSet = new Set();
+  for (const id of packIds) {
+    const pack = cards.packs[id];
+    if (!pack) continue;
+    for (const c of pack.black) blackSet.set(c.t + '\u0000' + c.p, c);
+    for (const t of pack.white) whiteSet.add(t);
+  }
+  const lists = { white: [...whiteSet], black: [...blackSet.values()] };
+  deckListCache.set(key, lists);
+  return lists;
+}
+function deckIndex(packIds) {
+  const lists = deckLists(packIds);
+  if (!lists.index) {
+    lists.index = {
+      white: new Map(lists.white.map((t, i) => [t, i])),
+      black: new Map(lists.black.map((c, i) => [c.t + '\u0000' + c.p, i])),
+    };
+  }
+  return lists.index;
 }
 
 function nextRound(room) {
@@ -433,7 +550,13 @@ module.exports = {
   getAvailablePacks,
   getGroupLabels,
   createRoom,
+  newRoom,
+  randomCode,
   getRoom,
+  backToLobby,
+  updateSettings,
+  serialize,
+  deserialize,
   addPlayer,
   removePlayer,
   startGame,
