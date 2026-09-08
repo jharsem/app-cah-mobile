@@ -54,6 +54,25 @@ BASE=http://localhost:8787 node scripts/agent-smoke.js
 4. Each round: everyone answers the black card; the **Card Czar** picks the funniest
 5. The winning point ends the game on the spot; **Play again** rematches with the same table
 
+### House rules
+
+All optional, set by the host in the lobby:
+
+- **Blank cards** — a handful of write-your-own white cards seeded into the deck. Tap one, write something terrible, play it. They're unmarked for the Czar and stay in the deck afterwards.
+- **Rando Cardrissian** — a random card from the deck competes every round. If it wins, nobody scores.
+- **Round timer** — a visible countdown for answering and judging. When it runs out the table skips the stragglers automatically.
+- **Everyone votes** — no Czar. All players answer, then everyone votes for the funniest (not their own). Most votes wins.
+- **Trade a point for a new hand** — always on. Anyone with a point can swap their whole hand before playing.
+
+Non-Czars watch the Czar flip the piles in real time, and the game-over screen hands out awards
+(Quick draw, Slowpoke, Kingmaker, Wordsmith…) plus a list of the night's winning combos.
+
+### TV mode
+
+Tap **TV mode** in the lobby to copy a spectator link (`/?room=CODE&tv=1`) and open it on a laptop,
+tablet or a browser cast to the telly. It shows the join code big while people arrive, then the black
+card, the piles as the Czar flips them, the reveal, and the awards, all in large type with no controls.
+
 ### Host tools for a stalled table
 
 - **Skip waiting** — once at least one answer is in, send the table to the Czar without the stragglers

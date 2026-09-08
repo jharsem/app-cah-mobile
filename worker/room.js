@@ -79,11 +79,18 @@ export class RoomDO {
     return {
       get room() { return self.room; },
       broadcast() {
+        let publicState = null;
         for (const ws of self.ctx.getWebSockets()) {
-          const att = ws.deserializeAttachment();
-          const p = att && att.playerId && self.room.players.get(att.playerId);
-          if (!p) continue;
-          try { ws.send(JSON.stringify({ ev: 'state', data: game.stateFor(self.room, p) })); } catch (e) { /* closing */ }
+          const att = ws.deserializeAttachment() || {};
+          try {
+            if (att.spectator) {
+              publicState = publicState || JSON.stringify({ ev: 'state', data: game.stateFor(self.room, null) });
+              ws.send(publicState);
+              continue;
+            }
+            const p = att.playerId && self.room.players.get(att.playerId);
+            if (p) ws.send(JSON.stringify({ ev: 'state', data: game.stateFor(self.room, p) }));
+          } catch (e) { /* closing */ }
         }
       },
       sendTo(playerId, msg) { for (const ws of self.socketsFor(playerId)) { try { ws.send(JSON.stringify(msg)); } catch (e) { /* closing */ } } },
@@ -91,6 +98,7 @@ export class RoomDO {
         for (const ws of self.socketsFor(playerId)) { ws.serializeAttachment({ playerId: null }); try { ws.close(1000, 'replaced'); } catch (e) { /* closing */ } }
       },
       attach(conn, player) { conn.playerId = player.id; conn.ws.serializeAttachment({ playerId: player.id }); },
+      attachSpectator(conn) { conn.playerId = null; conn.spectator = true; conn.ws.serializeAttachment({ spectator: true }); },
       onRoomEmpty() { self.emptied = true; },
     };
   }
@@ -157,9 +165,9 @@ export class RoomDO {
     try { msg = JSON.parse(raw); } catch (e) { return; }
     if (!msg || typeof msg !== 'object') return;
     const att = ws.deserializeAttachment() || {};
-    const conn = { ws, playerId: att.playerId || null };
+    const conn = { ws, playerId: att.playerId || null, spectator: !!att.spectator };
     const res = handleEvent(this.transportCtx(), conn, msg.ev, msg.data);
-    if (conn.playerId !== att.playerId) ws.serializeAttachment({ playerId: conn.playerId });
+    if (!conn.spectator && conn.playerId !== att.playerId) ws.serializeAttachment({ playerId: conn.playerId });
     if (msg.id) { try { ws.send(JSON.stringify({ ack: msg.id, res })); } catch (e) { /* closing */ } }
     await this.afterChange();
   }

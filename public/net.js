@@ -8,7 +8,8 @@
  *   socket.on('state', s => …)
  *
  * Events with special handling: createRoom (POST /api/create then join), joinRoom (opens
- * the room socket), leaveRoom (closes it). 'kicked' from the server stops reconnecting.
+ * the room socket), spectate (opens it as a TV), leaveRoom (closes it). 'kicked' from the
+ * server stops reconnecting.
  */
 (function (root) {
   function createSocket(base) {
@@ -85,6 +86,11 @@
             if (res.error && !(ws && ws.readyState === 1)) { /* socket already gone */ }
             ack(res);
           });
+          return;
+        }
+        if (ev === 'spectate') {
+          connect(String(data.code || '').trim().toUpperCase());
+          send('spectate', {}, ack);
           return;
         }
         if (ev === 'leaveRoom') {

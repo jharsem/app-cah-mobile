@@ -24,6 +24,8 @@ function version(room) {
     room.submissions.length,
     [...room.players.values()].filter(p => p.connected || p.agent).length,
     [...room.players.values()].map(p => p.score).join('.'),
+    Object.keys(room.votes || {}).length,
+    (room.revealed || []).length,
   ].join('|');
 }
 
@@ -131,6 +133,29 @@ const routes = {
   '/chooseWinner': authed(async (ctx, { body }, player) => {
     if (!game.chooseWinner(ctx.room, player.id, body.submissionId)) return fail(400, 'Could not pick that (not your call or bad id).');
     ctx.broadcast();
+    return { status: 200, body: payload(ctx.room, player) };
+  }),
+
+  '/vote': authed(async (ctx, { body }, player) => {
+    if (!game.castVote(ctx.room, player.id, body.submissionId)) return fail(400, 'Cannot vote for that (not voting mode, not judging, or your own card).');
+    ctx.broadcast();
+    return { status: 200, body: payload(ctx.room, player) };
+  }),
+
+  '/revealPile': authed(async (ctx, { body }, player) => {
+    if (!game.revealPile(ctx.room, player.id, body.submissionId)) return fail(400, 'Only the Czar can flip piles during judging.');
+    ctx.broadcast();
+    return { status: 200, body: payload(ctx.room, player) };
+  }),
+
+  '/redrawHand': authed(async (ctx, req, player) => {
+    if (!game.redrawHand(ctx.room, player.id)) return fail(400, 'Need a point to trade and no card played yet this round.');
+    ctx.broadcast();
+    return { status: 200, body: payload(ctx.room, player) };
+  }),
+
+  '/timeUp': authed(async (ctx, req, player) => {
+    if (game.timeUp(ctx.room)) ctx.broadcast();
     return { status: 200, body: payload(ctx.room, player) };
   }),
 

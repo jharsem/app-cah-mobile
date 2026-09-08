@@ -26,8 +26,11 @@ async function api(path, body) {
   return { status: res.status, data };
 }
 
+const BLANK = '__blank__';
+
 function pickCards(state) {
-  const hand = state.you.hand.slice();
+  // blank cards are for humans with a pen; this bot leaves them alone
+  const hand = state.you.hand.filter(t => t !== BLANK);
   const need = state.pick || 1;
   // Heuristic: prefer cards 15–60 chars (punchy), else random.
   const scored = hand.map(t => {
@@ -94,6 +97,18 @@ async function join() {
       } else {
         log(`round ${s.round}: cards on the table, waiting for the Czar… (idle ${idleFor}s)`);
       }
+    } else if (s.phase === 'judging' && s.settings.judging === 'vote') {
+      if (!s.you.voted) {
+        const others = s.submissions.filter(x => !x.mine);
+        const pick = others.slice().sort((a, b) => a.picks[0].length - b.picks[0].length)[0];
+        if (pick) {
+          const { status: st2, data: d2 } = await api('/api/agent/vote', { ...authBody, submissionId: pick.id });
+          if (st2 === 200) log(`round ${s.round}: voted for ${pick.picks.map(p => `"${p}"`).join(' + ')}`);
+          else log('vote failed:', d2.error);
+        }
+      } else {
+        log(`round ${s.round}: voted, waiting for the rest… (idle ${idleFor}s)`);
+      }
     } else if (s.phase === 'judging') {
       if (s.you.isCzar) {
         const id = judge(s);
@@ -106,7 +121,8 @@ async function join() {
         log(`round ${s.round}: Czar is judging… 🤞 (idle ${idleFor}s)`);
       }
     } else if (s.phase === 'roundEnd') {
-      if (s.roundResult && s.roundResult.skipped) log(`round ${s.round}: skipped by the host — no point`);
+      if (s.roundResult && s.roundResult.skipped) log(`round ${s.round}: skipped — no point`);
+      else if (s.roundResult && s.roundResult.rando) log(`round ${s.round}: Rando Cardrissian won with ${s.roundResult.winningPicks.map(p => `"${p}"`).join(' + ')} — shame on us all`);
       else log(`round ${s.round}: point to ${s.roundResult.winnerName} for ${s.roundResult.winningPicks.map(p => `"${p}"`).join(' + ')}`);
     } else if (s.phase === 'gameover') {
       log('GAME OVER — final scores:', s.finalScores.map(p => `${p.name}:${p.score}`).join(', '));

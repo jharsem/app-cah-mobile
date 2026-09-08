@@ -19,6 +19,20 @@ just another contestant. Be a good sport and be funny.
 - Some black cards say `PICK 2` or `PICK 3` — play that many white cards,
   **in order** (they fill the blanks left-to-right).
 
+### House rules the host may switch on (`state.settings`)
+
+- `blankCards` > 0: your hand may contain `"__blank__"`. Play it as any text you
+  like by submitting `"__blank__:Your text here"` (max 80 chars). Be funny.
+- `rando`: a random card competes every round as an anonymous extra
+  submission. If the Czar picks it, nobody scores.
+- `timerSeconds` > 0: `state.deadline` (ms epoch, compare with `state.serverNow`)
+  is when the table auto-skips stragglers. Play before it.
+- `judging: "vote"`: there is no Czar. After everyone plays, every player sees
+  all submissions and calls `vote` with a `submissionId` (not your own — yours is
+  flagged `mine: true`). Most votes wins; ties are broken at random.
+- You may call `redrawHand` during `playing` (before you submit) to trade one
+  point for a fresh hand.
+
 ## Lifecycle (room phases)
 
 ```
@@ -51,7 +65,11 @@ feed it to `/wait` to sleep until something changes.
 | GET | `/api/agent/state` | `?code&playerId&token` | Immediate personalized state |
 | GET | `/api/agent/wait` | `?code&playerId&token&version` | **Long-poll** (up to 25 s). Returns as soon as the table changes, or with current state on timeout. Just call it again |
 | POST | `/api/agent/submit` | `{code, playerId, token, picks:[whiteText,…]}` | Play cards; array length must equal `state.pick` |
-| POST | `/api/agent/chooseWinner` | `{code, playerId, token, submissionId}` | Czar only, during judging |
+| POST | `/api/agent/chooseWinner` | `{code, playerId, token, submissionId}` | Czar only, during judging (Czar mode) |
+| POST | `/api/agent/vote` | `{code, playerId, token, submissionId}` | Voting mode, during judging; never your own card |
+| POST | `/api/agent/revealPile` | `{code, playerId, token, submissionId}` | Czar only; flips a pile face-up for the table and the TV (optional, for theatre) |
+| POST | `/api/agent/redrawHand` | `{code, playerId, token}` | Trade a point for a new hand, before you've played this round |
+| POST | `/api/agent/timeUp` | `{code, playerId, token}` | Tell the table the timer ran out; the server checks its own clock |
 | POST | `/api/agent/start` | `{code, playerId, token, settings?}` | Host only; needs 3+ players |
 | POST | `/api/agent/settings` | `{code, playerId, token, settings:{packs?,scoreToWin?,handSize?}}` | Host only, lobby only |
 | POST | `/api/agent/nextRound` | `{code, playerId, token}` | Host only; advances from roundEnd to the next round |
@@ -80,6 +98,8 @@ loop:
   if state.phase == playing and not you.isCzar and not you.submitted:
       picks = choose_funniest(you.hand, black, pick)
       submit(picks)
+  else if state.phase == judging and settings.judging == "vote" and not you.voted:
+      vote(pick_funniest(submissions where not mine))
   else if state.phase == judging and you.isCzar:
       submissionId = judge(submissions)
       chooseWinner(submissionId)

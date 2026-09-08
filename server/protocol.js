@@ -12,9 +12,10 @@
  *   sendTo(playerId, msg)    push a message to that player's connection(s)
  *   disconnect(playerId)     close that player's connection(s)
  *   attach(conn, player)     bind a connection to a player (persist across hibernation if needed)
+ *   attachSpectator(conn)    mark a connection as a TV/spectator (gets the public state)
  *   onRoomEmpty()            last player left; the host may discard the room
  *
- * A `conn` carries `playerId` (null until joinRoom succeeds).
+ * A `conn` carries `playerId` (null until joinRoom succeeds) or `spectator: true`.
  */
 const game = require('./game');
 
@@ -42,6 +43,13 @@ const handlers = {
     ctx.attach(conn, player);
     ctx.broadcast();
     return { ok: true, code: room.code };
+  },
+
+  /** TV mode: watch the table without a seat. */
+  spectate(ctx, conn) {
+    ctx.attachSpectator(conn);
+    ctx.broadcast();
+    return { ok: true, code: ctx.room.code };
   },
 
   updateSettings(ctx, conn, data) {
@@ -72,6 +80,32 @@ const handlers = {
     const player = ctx.room.players.get(conn.playerId);
     if (!player) return { error: 'Not in a room.' };
     if (!game.chooseWinner(ctx.room, player.id, submissionId)) return { error: 'Could not pick that.' };
+    ctx.broadcast();
+    return { ok: true };
+  },
+
+  /** Czar flips a pile so the table and the TV can follow along. */
+  revealPile(ctx, conn, { submissionId } = {}) {
+    if (!game.revealPile(ctx.room, conn.playerId, submissionId)) return { error: 'Not your call.' };
+    ctx.broadcast();
+    return { ok: true };
+  },
+
+  vote(ctx, conn, { submissionId } = {}) {
+    if (!game.castVote(ctx.room, conn.playerId, submissionId)) return { error: 'You cannot vote for that.' };
+    ctx.broadcast();
+    return { ok: true };
+  },
+
+  redrawHand(ctx, conn) {
+    if (!game.redrawHand(ctx.room, conn.playerId)) return { error: 'You need a point to trade, and no card played yet.' };
+    ctx.broadcast();
+    return { ok: true };
+  },
+
+  /** Any client may say the timer ran out; the engine checks the deadline itself. */
+  timeUp(ctx, conn) {
+    if (!game.timeUp(ctx.room)) return { ok: true, ignored: true };
     ctx.broadcast();
     return { ok: true };
   },

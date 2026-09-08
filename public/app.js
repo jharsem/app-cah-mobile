@@ -3,8 +3,15 @@
   const $ = (sel) => document.querySelector(sel);
   const socket = createSocket();
   let state = null;
-  let selected = [];          // ordered white card texts for current pick
+  let selected = [];          // ordered pick tokens (card text, or __blank__:text for a written card)
   let openedPiles = new Set(); // submission ids the czar revealed
+  const BLANK = '__blank__';
+  let blankTexts = {};        // hand index -> text written on a blank card
+  let blankRound = -1;
+  const isTV = new URLSearchParams(location.search).get('tv') === '1';
+  if (isTV) document.body.classList.add('tv');
+  let clockOffset = 0;        // serverNow - Date.now()
+  let timeUpSentFor = null;   // deadline we've already reported as expired
 
   // ---------------- helpers ----------------
   const show = (id) => {
@@ -141,8 +148,20 @@
       socket.emit('kickPlayer', { playerId: btn.dataset.kick }, (res) => { if (res && res.error) toast(res.error, true); });
     }));
     $('#player-count').textContent = state.players.length;
+    $('#lobby-rules').textContent = rulesSummary(state.settings);
+
+    if (isTV) {
+      // the TV shows the code big and stays out of the way
+      $('#host-settings').classList.add('hidden');
+      $('#house-rules').classList.add('hidden');
+      $('#btn-start').classList.add('hidden');
+      $('#lobby-wait').classList.remove('hidden');
+      $('#lobby-wait').innerHTML = `<div class="tv-join"><div class="url">${esc(location.host)}</div><div class="code">${esc(state.code)}</div><div class="url">Join with this code — waiting for the host to start</div></div>`;
+      return;
+    }
 
     $('#host-settings').classList.toggle('hidden', !isHost);
+    $('#house-rules').classList.toggle('hidden', !isHost);
     $('#btn-start').classList.toggle('hidden', !isHost);
     $('#btn-start').disabled = state.players.length < 3;
     $('#btn-start').textContent = state.players.length < 3 ? 'Need 3+ players' : 'Start game';
@@ -152,8 +171,35 @@
       $('#set-score').value = state.settings.scoreToWin;
       $('#set-hand').value = state.settings.handSize;
       $('#set-reveal').checked = !!state.settings.revealSubmissions;
+      $('#set-blanks').value = state.settings.blankCards || 0;
+      $('#set-rando').checked = !!state.settings.rando;
+      $('#set-timer').value = String(state.settings.timerSeconds || 0);
+      $('#set-judging').value = state.settings.judging || 'czar';
       if (currentPackSelection.size === 0 && !packSelectionSynced) syncPackSelection();
     }
+  }
+
+  function rulesSummary(s) {
+    const bits = [`First to ${s.scoreToWin}`, `${s.handSize} cards in hand`];
+    bits.push(s.judging === 'vote' ? 'Everyone votes' : 'Rotating Card Czar');
+    if (s.timerSeconds) bits.push(`${s.timerSeconds}s timer`);
+    if (s.blankCards) bits.push(`${s.blankCards} blank card${s.blankCards === 1 ? '' : 's'}`);
+    if (s.rando) bits.push('Rando Cardrissian');
+    if (s.revealSubmissions) bits.push('Table-read');
+    return bits.join(' · ');
+  }
+
+  function settingsFromForm() {
+    return {
+      packs: [...currentPackSelection],
+      scoreToWin: parseInt($('#set-score').value, 10) || 5,
+      handSize: parseInt($('#set-hand').value, 10) || 10,
+      revealSubmissions: $('#set-reveal').checked,
+      blankCards: parseInt($('#set-blanks').value, 10) || 0,
+      rando: $('#set-rando').checked,
+      timerSeconds: parseInt($('#set-timer').value, 10) || 0,
+      judging: $('#set-judging').value,
+    };
   }
 
   let packSelectionSynced = false;
@@ -175,19 +221,35 @@
 
   function pushSettings() {
     if (!state || !state.you || state.hostId !== state.you.id) return;
-    socket.emit('updateSettings', {
-      packs: [...currentPackSelection],
-      scoreToWin: parseInt($('#set-score').value, 10) || 5,
-      handSize: parseInt($('#set-hand').value, 10) || 10,
-      revealSubmissions: $('#set-reveal').checked,
-    });
+    socket.emit('updateSettings', settingsFromForm());
   }
 
   function scoreStrip() {
+    const voting = state.phase === 'judging' && state.settings.judging === 'vote';
     return `<div class="scores-strip">` + state.players.map(p => `
       <span class="score-pill ${p.isCzar ? 'czar' : ''}">
-        ${p.isCzar ? '<span class="star">★</span> ' : ''}${esc(p.name)} <b>${p.score}</b>${p.submitted ? ' ✓' : ''}${p.connected ? '' : ' ⚠'}
-      </span>`).join('') + `</div>`;
+        ${p.isCzar ? '<span class="star">★</span> ' : ''}${esc(p.name)} <b>${p.score}</b>${(voting ? p.voted : p.submitted) ? ' ✓' : ''}${p.connected ? '' : ' ⚠'}
+      </span>`).join('') + (state.settings.rando ? '<span class="score-pill rando">🎲 Rando</span>' : '') + `</div>`;
+  }
+
+  // ---------------- round timer ----------------
+  let timerInterval = null;
+  function renderTimer() {
+    let el = $('#timer');
+    if (!el) { $('#game-status').insertAdjacentHTML('beforebegin', '<div id="timer" class="timer"></div>'); el = $('#timer'); }
+    clearInterval(timerInterval);
+    const tick = () => {
+      if (!state || !state.deadline || (state.phase !== 'playing' && state.phase !== 'judging')) { el.textContent = ''; clearInterval(timerInterval); return; }
+      const left = Math.max(0, Math.round((state.deadline - (Date.now() + clockOffset)) / 1000));
+      el.textContent = `⏱ ${left}s`;
+      el.classList.toggle('low', left <= 10);
+      if (left === 0 && timeUpSentFor !== state.deadline && state.you) {
+        timeUpSentFor = state.deadline;
+        socket.emit('timeUp', {}, () => {});
+      }
+    };
+    tick();
+    timerInterval = setInterval(tick, 500);
   }
 
   function renderGame() {
@@ -196,6 +258,7 @@
     const me = state.you && state.players.find(p => p.id === state.you.id);
     $('#score-chip').textContent = `★ ${me ? me.score : 0}`;
     $('#round-banner').textContent = `Round ${state.round} • First to ${state.settings.scoreToWin}`;
+    renderTimer();
 
     if (state.phase === 'gameover') return renderGameOver();
     if (state.phase === 'roundEnd') return renderRoundEnd();
@@ -222,6 +285,13 @@
         ? `<div class="host-controls"><button class="btn ghost" data-host="skipWaiting">Skip waiting (${waiting} still to play)</button></div>`
         : `<div class="host-controls"><button class="btn ghost" data-host="skipRound">Skip this round</button></div>`;
     }
+    if (state.phase === 'judging' && state.settings.judging === 'vote') {
+      const waiting = state.expectedVotes - state.voteCount;
+      if (waiting <= 0) return '';
+      return state.voteCount > 0
+        ? `<div class="host-controls"><button class="btn ghost" data-host="skipWaiting">Count the votes now (${waiting} still to vote)</button></div>`
+        : `<div class="host-controls"><button class="btn ghost" data-host="skipRound">Skip this round</button></div>`;
+    }
     if (state.phase === 'judging' && !amCzar()) {
       return `<div class="host-controls"><button class="btn ghost" data-host="skipRound">Czar asleep? Skip this round</button></div>`;
     }
@@ -237,20 +307,23 @@
   function revealHTML(r) {
     if (!r || !r.submissions) return '';
     return `<div class="reveal">${r.submissions.map(s => `
-      <div class="reveal-row ${s.winner ? 'win' : ''}">
-        <div class="who">${s.winner ? '🏆 ' : ''}${esc(s.playerName)}</div>
-        <div class="cards">${s.picks.map(t => `<div class="white-card">${esc(t)}</div>`).join('')}</div>
+      <div class="reveal-row ${s.winner ? 'win' : ''} ${s.playerName === 'Rando Cardrissian' ? 'rando' : ''}">
+        <div class="who">${s.winner ? '🏆 ' : ''}${s.playerName === 'Rando Cardrissian' ? '🎲 ' : ''}${esc(s.playerName)}
+          ${s.votes !== undefined ? `<span class="votes">${s.votes} vote${s.votes === 1 ? '' : 's'}</span>` : ''}</div>
+        <div class="cards">${s.picks.map(t => `<div class="white-card ${s.written ? 'written' : ''}">${esc(t)}</div>`).join('')}</div>
       </div>`).join('')}</div>`;
   }
 
   function renderPlaying() {
     $('#submission-area').innerHTML = scoreStrip();
     const czar = amCzar();
-    $('#view-game').classList.toggle('compact', !czar && !state.mySubmission);
+    $('#view-game').classList.toggle('compact', !!state.you && !czar && !state.mySubmission);
 
-    if (czar) {
+    if (czar || !state.you) {
       $('#black-card-area').innerHTML = blackCardHTML(state.black);
-      $('#game-status').textContent = 'You are the Card Czar this round. Wait for everyone to play…';
+      $('#game-status').textContent = czar
+        ? 'You are the Card Czar this round. Wait for everyone to play…'
+        : `Waiting for answers… ${state.submissionCount}/${state.expectedSubmissions} played`;
       const waiting = state.players.filter(p => !p.isCzar);
       $('#play-area').innerHTML = `
         <div class="panel slim">
@@ -283,40 +356,70 @@
       : `Pick ${pick} card${pick > 1 ? 's (in order)' : ''} as the answer.`;
 
     const hand = state.you.hand;
+    if (blankRound !== state.round) { blankTexts = {}; blankRound = state.round; }
+    // the pick token for a hand slot: the card text, or the written text for a blank card
+    const tokenFor = (i) => hand[i] === BLANK ? (blankTexts[i] ? BLANK + ':' + blankTexts[i] : null) : hand[i];
+    selected = selected.filter(tok => hand.some((t, i) => tokenFor(i) === tok));
+
+    const cardHTML = (t, i) => {
+      if (t !== BLANK) return `<div class="white-card" data-i="${i}">${esc(t)}</div>`;
+      return blankTexts[i]
+        ? `<div class="white-card blank-card written" data-i="${i}">${esc(blankTexts[i])}<span class="pencil">✏️</span><button class="edit" data-edit="${i}" title="Edit">✎</button></div>`
+        : `<div class="white-card blank-card" data-i="${i}">✏️ Write your own</div>`;
+    };
     $('#play-area').innerHTML = `
-      <div class="hand">${hand.map((t, i) =>
-        `<div class="white-card" data-i="${i}">${esc(t)}</div>`).join('')}
-      </div>
+      <div class="hand">${hand.map(cardHTML).join('')}</div>
       <button id="btn-submit" class="btn primary" disabled>
         Play ${selected.length ? `(${selected.length}/${pick})` : ''}
-      </button>${hostControlsHTML()}`;
+      </button>
+      ${state.you.canRedraw ? '<div class="redraw"><button class="btn ghost" id="btn-redraw">Trade a point for a new hand</button></div>' : ''}
+      ${hostControlsHTML()}`;
     bindHostControls();
 
-    document.querySelectorAll('#play-area .white-card').forEach(el => {
-      el.addEventListener('click', () => {
-        const t = hand[Number(el.dataset.i)];
-        const idx = selected.indexOf(t);
-        if (idx >= 0) { selected.splice(idx, 1); }
-        else {
-          if (selected.length >= pick) selected.shift();
-          selected.push(t);
-        }
-        // re-render selection state
-        document.querySelectorAll('#play-area .white-card').forEach(c => {
-          const ct = hand[Number(c.dataset.i)];
-          const o = selected.indexOf(ct);
-          c.classList.toggle('selected', o >= 0);
-          c.classList.toggle('ordered', pick > 1 && o >= 0);
-          if (pick > 1 && o >= 0) c.dataset.order = String(o + 1);
-          else c.removeAttribute('data-order');
-        });
-        const btn = $('#btn-submit');
-        btn.disabled = selected.length !== pick;
-        btn.textContent = selected.length === pick
-          ? `Play ${pick > 1 ? pick + ' cards' : 'card'}`
-          : `Play (${selected.length}/${pick})`;
+    function refreshSelection() {
+      document.querySelectorAll('#play-area .hand .white-card').forEach(c => {
+        const o = selected.indexOf(tokenFor(Number(c.dataset.i)));
+        c.classList.toggle('selected', o >= 0);
+        c.classList.toggle('ordered', pick > 1 && o >= 0);
+        if (pick > 1 && o >= 0) c.dataset.order = String(o + 1);
+        else c.removeAttribute('data-order');
       });
-    });
+      const btn = $('#btn-submit');
+      btn.disabled = selected.length !== pick;
+      btn.textContent = selected.length === pick
+        ? `Play ${pick > 1 ? pick + ' cards' : 'card'}`
+        : `Play (${selected.length}/${pick})`;
+    }
+    function toggle(i) {
+      const tok = tokenFor(i);
+      if (!tok) return;
+      const idx = selected.indexOf(tok);
+      if (idx >= 0) selected.splice(idx, 1);
+      else { if (selected.length >= pick) selected.shift(); selected.push(tok); }
+      refreshSelection();
+    }
+
+    function onCardClick(el, e) {
+      const i = Number(el.dataset.i);
+      if (hand[i] === BLANK && (e.target.closest('[data-edit]') || !blankTexts[i])) {
+        openBlankEditor(blankTexts[i] || '', (text) => {
+          const old = tokenFor(i);
+          const wasSelected = !!old && selected.includes(old);
+          if (wasSelected) selected.splice(selected.indexOf(old), 1);
+          blankTexts[i] = text;
+          el.outerHTML = cardHTML(BLANK, i);
+          const fresh = document.querySelector(`#play-area .hand .white-card[data-i="${i}"]`);
+          fresh.addEventListener('click', (ev) => onCardClick(fresh, ev));
+          if (!wasSelected && selected.length >= pick) selected.shift();
+          selected.push(tokenFor(i));
+          refreshSelection();
+        });
+        return;
+      }
+      toggle(i);
+    }
+    document.querySelectorAll('#play-area .hand .white-card').forEach(el => el.addEventListener('click', (e) => onCardClick(el, e)));
+    refreshSelection();
 
     $('#btn-submit').addEventListener('click', () => {
       if (selected.length !== pick) return;
@@ -325,49 +428,102 @@
         else { selected = []; }
       });
     });
+    const redraw = $('#btn-redraw');
+    if (redraw) redraw.addEventListener('click', () => {
+      if (!confirm('Trade one point for a fresh hand?')) return;
+      socket.emit('redrawHand', {}, (res) => {
+        if (res && res.error) toast(res.error, true);
+        else { selected = []; blankTexts = {}; }
+      });
+    });
   }
+
+  // ---------------- blank card editor ----------------
+  let blankDone = null;
+  function openBlankEditor(initial, done) {
+    blankDone = done;
+    const ta = $('#blank-text');
+    ta.value = initial;
+    $('#blank-count').textContent = String(initial.length);
+    $('#blank-modal').classList.remove('hidden');
+    setTimeout(() => ta.focus(), 50);
+  }
+  $('#blank-text').addEventListener('input', () => { $('#blank-count').textContent = String($('#blank-text').value.length); });
+  document.querySelector('[data-action="blank-cancel"]').addEventListener('click', () => { $('#blank-modal').classList.add('hidden'); blankDone = null; });
+  document.querySelector('[data-action="blank-done"]').addEventListener('click', () => {
+    const text = $('#blank-text').value.trim().slice(0, 80);
+    if (!text) { toast('Write something first.', true); return; }
+    $('#blank-modal').classList.add('hidden');
+    const cb = blankDone; blankDone = null;
+    if (cb) cb(text);
+  });
 
   function renderJudging() {
     $('#view-game').classList.remove('compact');
     $('#submission-area').innerHTML = scoreStrip();
     $('#black-card-area').innerHTML = blackCardHTML(state.black);
+    const pileFace = (s) => s.picks.map(t => esc(t)).join('<br/><br/>');
+
+    if (state.settings.judging === 'vote') {
+      const me = state.you;
+      const canVote = me && !me.voted;
+      $('#game-status').textContent = me
+        ? (me.voted ? `Vote cast. ${state.voteCount}/${state.expectedVotes} voted…` : 'Vote for the funniest — not your own.')
+        : `Everyone votes… ${state.voteCount}/${state.expectedVotes} in`;
+      $('#play-area').innerHTML = `<div class="piles">${state.submissions.map(s => `
+        <div class="pile open static ${s.mine ? 'mine' : ''}" data-sid="${s.id}">
+          ${s.mine ? '<div class="tag-mine">yours</div>' : ''}
+          <div class="back">${pileFace(s)}</div>
+          ${canVote && !s.mine ? '<button class="btn primary vote">Vote</button>' : ''}
+        </div>`).join('')}</div>${hostControlsHTML()}`;
+      bindHostControls();
+      document.querySelectorAll('.pile .vote').forEach(btn => btn.addEventListener('click', () => {
+        const sid = btn.closest('.pile').dataset.sid;
+        socket.emit('vote', { submissionId: sid }, (res) => { if (res && res.error) toast(res.error, true); });
+      }));
+      return;
+    }
 
     if (amCzar()) {
       $('#game-status').textContent = 'Pick the funniest combination.';
+      // piles the Czar has already flipped stay open (with their button) across re-renders
       $('#play-area').innerHTML = `<div class="piles">${state.submissions.map(s => {
         const isOpen = openedPiles.has(s.id);
         return `<div class="pile ${isOpen ? 'open' : ''}" data-sid="${s.id}">
-          <div class="back">${s.picks.map(t => esc(t)).join('<br/><br/>')}</div>
+          <div class="back">${pileFace(s)}</div>
+          ${isOpen ? '<button class="btn primary choose">Choose this</button>' : ''}
         </div>`;
       }).join('')}</div>`;
 
+      const bindChoose = (el, sid) => el.querySelector('.choose').addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        socket.emit('chooseWinner', { submissionId: sid }, (res) => {
+          if (res && res.error) toast(res.error, true);
+          else openedPiles.clear();
+        });
+      });
       document.querySelectorAll('.pile').forEach(el => {
+        const sid = el.dataset.sid;
+        if (openedPiles.has(sid)) bindChoose(el, sid);
         el.addEventListener('click', (e) => {
           if (e.target.closest('.choose')) return;
-          const sid = el.dataset.sid;
           if (openedPiles.has(sid)) return; // already open; must use button
           openedPiles.add(sid);
+          socket.emit('revealPile', { submissionId: sid }, () => {});
           el.classList.add('open');
           el.insertAdjacentHTML('beforeend', `<button class="btn primary choose">Choose this</button>`);
-          el.querySelector('.choose').addEventListener('click', (ev) => {
-            ev.stopPropagation();
-            socket.emit('chooseWinner', { submissionId: sid }, (res) => {
-              if (res && res.error) toast(res.error, true);
-              else openedPiles.clear();
-            });
-          });
+          bindChoose(el, sid);
         });
       });
     } else {
-      if (state.submissions) {
-        // table-read mode: everyone sees the anonymized submissions
-        $('#game-status').textContent = 'All submissions are on the table — the Card Czar is picking…';
-        $('#play-area').innerHTML = `<div class="piles">${state.submissions.map(s =>
-          `<div class="pile open static"><div class="back">${s.picks.map(t => esc(t)).join('<br/><br/>')}</div></div>`).join('')}</div>${hostControlsHTML()}`;
-      } else {
-        $('#game-status').textContent = 'The Card Czar is judging…';
-        $('#play-area').innerHTML = `<div class="hint center">🤞 Fingers crossed.</div>${hostControlsHTML()}`;
-      }
+      // everyone else follows the Czar's flips (all face-up in table-read mode)
+      const subs = state.submissions || [];
+      const open = subs.filter(s => s.revealed).length;
+      $('#game-status').textContent = open === subs.length
+        ? 'All cards are on the table — the Card Czar is picking…'
+        : `The Card Czar is flipping the cards… ${open}/${subs.length}`;
+      $('#play-area').innerHTML = `<div class="piles">${subs.map(s =>
+        `<div class="pile static ${s.revealed ? 'open' : 'closed'}"><div class="back">${s.revealed ? pileFace(s) : ''}</div></div>`).join('')}</div>${hostControlsHTML()}`;
       bindHostControls();
     }
   }
@@ -381,7 +537,10 @@
       $('#game-status').innerHTML = `<div class="winner-banner"><div class="line">Round skipped</div><div class="who">No point awarded</div></div>`;
     } else {
       $('#black-card-area').innerHTML = blackCardHTML(state.black, r ? r.winningPicks : []);
-      if (r) {
+      if (r && r.rando) {
+        $('#game-status').innerHTML = `<div class="winner-banner"><div class="line">🎲 Rando Cardrissian wins</div>
+          <div class="who">Everyone goes home in shame</div></div>`;
+      } else if (r) {
         $('#game-status').innerHTML = `<div class="winner-banner"><div class="line">Point goes to</div>
           <div class="who">${esc(r.winnerName)}</div></div>`;
       }
@@ -389,7 +548,7 @@
     const isHost = amHost();
     $('#play-area').innerHTML = revealHTML(r) + (isHost
       ? `<button id="btn-next" class="btn primary big">Next round →</button>`
-      : `<div class="hint center">Waiting for the host to deal the next round…</div>`);
+      : (state.you ? `<div class="hint center">Waiting for the host to deal the next round…</div>` : ''));
     if (isHost) $('#btn-next').addEventListener('click', () => {
       socket.emit('nextRound', {}, (res) => { if (res && res.error) toast(res.error, true); });
     });
@@ -406,9 +565,19 @@
     $('#view-game').classList.remove('compact');
     $('#submission-area').innerHTML = scoreStrip();
     const isHost = amHost();
+    const awards = (state.awards || []).map(a => `<div class="award"><div class="t">${esc(a.title)}</div><div class="n">${esc(a.name)}</div><div class="d">${esc(a.detail)}</div></div>`).join('');
+    const hits = (state.hits || []).map(h => {
+      let q = esc(h.black.t);
+      const picks = h.picks.map(p => `<span class="a">${esc(p.replace(/\.$/, ''))}</span>`);
+      if (/_/.test(h.black.t)) { let i = 0; q = q.replace(/_+/g, () => picks[i++] || '_'); if (i < picks.length) q += ' ' + picks.slice(i).join(' / '); }
+      else q += ' ' + picks.join(' / ');
+      return `<div class="hit"><div class="q">${q}</div><div class="w">${h.rando ? '🎲 ' : ''}${esc(h.winnerName)}</div></div>`;
+    }).join('');
     $('#play-area').innerHTML = `
       ${revealHTML(r)}
-      <div class="panel slim"><h2>Final scores</h2>
+      ${awards ? `<div class="panel slim"><h2>Awards</h2><div class="awards">${awards}</div></div>` : ''}
+      ${hits ? `<div class="panel slim" style="margin-top:12px"><h2>Tonight's greatest hits</h2><div class="hits">${hits}</div></div>` : ''}
+      <div class="panel slim" style="margin-top:12px"><h2>Final scores</h2>
         <ul class="player-list">${state.finalScores.map((p, i) => `
           <li><span class="avatar">${i + 1}</span>
           <span class="nm">${esc(p.name)}</span>
@@ -417,7 +586,7 @@
       </div>
       ${isHost ? `<button id="btn-again" class="btn primary big" style="margin-top:12px;">Play again</button>
                   <button id="btn-lobby" class="btn big" style="margin-top:10px;">Back to lobby</button>`
-               : '<div class="hint center">Waiting for the host…</div>'}`;
+               : (state.you ? '<div class="hint center">Waiting for the host…</div>' : '')}`;
     if (isHost) {
       $('#btn-again').addEventListener('click', () => {
         socket.emit('playAgain', {}, (res) => { if (res && res.error) toast(res.error, true); });
@@ -432,6 +601,7 @@
   socket.on('state', (s) => {
     const prevPhase = state && state.phase;
     state = s;
+    if (s.serverNow) clockOffset = s.serverNow - Date.now();
     if (prevPhase !== s.phase) {
       selected = [];
       openedPiles.clear();
@@ -475,11 +645,23 @@
     });
   }
 
-  // page reloaded mid-game → drop back into the room
-  if (session) rejoin('load');
+  function spectate(reason) {
+    const code = (new URLSearchParams(location.search).get('room') || '').toUpperCase().slice(0, 4);
+    if (!code) return;
+    socket.emit('spectate', { code }, (res) => {
+      if (res && res.error) { showHomeError(res.error); show('#view-home'); }
+      else if (reason === 'reconnect') toast('Reconnected!');
+    });
+  }
+
+  // page reloaded mid-game → drop back into the room (or back onto the TV)
+  if (isTV) spectate('load');
+  else if (session) rejoin('load');
 
   socket.on('connect', () => {
-    if (state && session) rejoin('reconnect');
+    if (!state) return;
+    if (isTV) spectate('reconnect');
+    else if (session) rejoin('reconnect');
   });
   socket.on('disconnect', () => {
     if (state) toast('Connection lost — reconnecting…', true);
@@ -550,6 +732,13 @@
     catch (e) { toast(`Share this code: ${state.code}`); }
   });
 
+  document.querySelector('[data-action="tv"]').addEventListener('click', async () => {
+    const url = `${location.origin}/?room=${state.code}&tv=1`;
+    try { await navigator.clipboard.writeText(url); toast('TV link copied — open it on the big screen'); }
+    catch (e) { toast(url); }
+    if (!/Mobi|Android/i.test(navigator.userAgent)) window.open(url, '_blank');
+  });
+
   $('#btn-packs').addEventListener('click', () => {
     renderPackList();
     $('#pack-modal').classList.remove('hidden');
@@ -566,15 +755,10 @@
 
   $('#set-score').addEventListener('change', pushSettings);
   $('#set-hand').addEventListener('change', pushSettings);
-  $('#set-reveal').addEventListener('change', pushSettings);
+  ['#set-reveal', '#set-blanks', '#set-rando', '#set-timer', '#set-judging'].forEach(sel => $(sel).addEventListener('change', pushSettings));
 
   $('#btn-start').addEventListener('click', () => {
-    socket.emit('startGame', { settings: {
-      packs: [...currentPackSelection],
-      scoreToWin: parseInt($('#set-score').value, 10) || 5,
-      handSize: parseInt($('#set-hand').value, 10) || 10,
-      revealSubmissions: $('#set-reveal').checked,
-    }}, (res) => { if (res && res.error) toast(res.error, true); });
+    socket.emit('startGame', { settings: settingsFromForm() }, (res) => { if (res && res.error) toast(res.error, true); });
   });
 
   // leave buttons (lobby + game)

@@ -18,6 +18,10 @@ const DEFAULT_SETTINGS = {
   scoreToWin: 5,
   handSize: 10,
   revealSubmissions: false, // table-read mode: everyone sees anonymized answers during judging
+  blankCards: 0,       // write-your-own white cards seeded into the deck (0–20)
+  rando: false,        // Rando Cardrissian: a random card competes every round
+  timerSeconds: 0,     // round timer (0 = off); the table auto-skips when it runs out
+  judging: 'czar',     // 'czar' (rotating judge) or 'vote' (everyone votes, no Czar)
 };
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no ambiguous 0/O/1/I
@@ -86,6 +90,12 @@ function newRoom(code) {
     blackDeck: [],
     whiteDiscard: [],
     deckGen: 0,              // bumps whenever a deck changes; lets hosts persist decks only when needed
+    votes: {},               // vote mode: playerId -> submissionId
+    revealed: [],            // judging: submission ids the Czar has flipped face-up
+    deadline: null,          // round timer expiry (ms epoch) or null
+    roundStartedAt: 0,
+    history: [],             // winning combos this game (for awards + greatest hits)
+    randoWins: 0,
     lastActivity: Date.now(),
   };
   return room;
@@ -224,7 +234,13 @@ function drawBlack(room) {
 
 // ---------------------------------------------------------------- round flow
 
+const BLANK = '__blank__';            // a hand card the player writes themselves; played as "__blank__:text"
+const RANDO_ID = 'rando';
+const RANDO_NAME = 'Rando Cardrissian';
+const MAX_WRITTEN = 80;
+
 function currentCzarId(room) {
+  if (room.settings.judging === 'vote') return null;
   return room.czarOrder[room.czarIdx % Math.max(1, room.czarOrder.length)] || null;
 }
 
@@ -233,25 +249,58 @@ function advanceCzar(room) {
   room.czarIdx = (room.czarIdx + 1) % room.czarOrder.length;
 }
 
-function startGame(room, settings) {
-  if (settings) {
-    room.settings = {
-      packs: Array.isArray(settings.packs) ? settings.packs : [],
-      scoreToWin: clampInt(settings.scoreToWin, 1, 50, DEFAULT_SETTINGS.scoreToWin),
-      handSize: clampInt(settings.handSize, 4, 20, DEFAULT_SETTINGS.handSize),
-      revealSubmissions: settings.revealSubmissions !== undefined ? !!settings.revealSubmissions : DEFAULT_SETTINGS.revealSubmissions,
-    };
+function nameOf(room, playerId) {
+  if (playerId === RANDO_ID) return RANDO_NAME;
+  const p = room.players.get(playerId);
+  return p ? p.name : '?';
+}
+
+function setDeadline(room) {
+  room.deadline = room.settings.timerSeconds > 0 ? Date.now() + room.settings.timerSeconds * 1000 : null;
+}
+
+/** Validate and apply a settings object. reset=true starts from defaults (unspecified keys revert). */
+function applySettings(room, s, reset) {
+  s = s || {};
+  const out = reset ? { ...DEFAULT_SETTINGS, packs: [] } : { ...room.settings };
+  if (Array.isArray(s.packs)) {
+    const valid = new Set(cards.packs.map(p => p.id));
+    out.packs = [...new Set(s.packs.map(Number).filter(n => valid.has(n)))];
   }
+  if (s.scoreToWin !== undefined) out.scoreToWin = clampInt(s.scoreToWin, 1, 50, DEFAULT_SETTINGS.scoreToWin);
+  if (s.handSize !== undefined) out.handSize = clampInt(s.handSize, 4, 20, DEFAULT_SETTINGS.handSize);
+  if (s.revealSubmissions !== undefined) out.revealSubmissions = !!s.revealSubmissions;
+  if (s.blankCards !== undefined) out.blankCards = clampInt(s.blankCards, 0, 20, DEFAULT_SETTINGS.blankCards);
+  if (s.rando !== undefined) out.rando = !!s.rando;
+  if (s.timerSeconds !== undefined) {
+    const t = clampInt(s.timerSeconds, 0, 300, DEFAULT_SETTINGS.timerSeconds);
+    out.timerSeconds = t > 0 ? Math.max(15, t) : 0;
+  }
+  if (s.judging !== undefined) out.judging = s.judging === 'vote' ? 'vote' : 'czar';
+  room.settings = out;
+}
+
+function startGame(room, settings) {
+  if (settings) applySettings(room, settings, true);
   if (!room.settings.packs.length) {
     // fallback: base set
     room.settings.packs = cards.packs.filter(p => p.group === 'base').map(p => p.id);
   }
   buildDecks(room);
+  if (room.settings.blankCards > 0) {
+    room.whiteDeck = shuffle([...room.whiteDeck, ...Array(room.settings.blankCards).fill(BLANK)]);
+  }
   room.round = 0;
   room.czarOrder = [...room.players.keys()];
   room.czarIdx = randomInt(Math.max(1, room.czarOrder.length));
   room.phase = 'lobby';
-  for (const p of room.players.values()) { p.score = 0; p.hand = []; p.submitted = false; p.isCzar = false; }
+  room.submissions = [];
+  room.history = [];
+  room.randoWins = 0;
+  for (const p of room.players.values()) {
+    p.score = 0; p.hand = []; p.submitted = false; p.isCzar = false;
+    p.stats = { submitMs: 0, submits: 0, blankWins: 0, redraws: 0 };
+  }
   startRound(room);
 }
 
@@ -261,12 +310,28 @@ function clampInt(v, min, max, dflt) {
   return Math.min(max, Math.max(min, n));
 }
 
+/** Draw for Rando: he never plays a blank card (they go back to the discard pile). */
+function drawWhiteNoBlank(room, n) {
+  const out = [];
+  for (let tries = 0; out.length < n && tries < 10; tries++) {
+    for (const t of drawWhite(room, n - out.length)) {
+      if (t === BLANK) discard(room, [t]); else out.push(t);
+    }
+  }
+  return out;
+}
+
 function startRound(room) {
+  // last round's played cards go back to the discard pile (written blanks included)
+  discard(room, room.submissions.flatMap(s => s.picks));
   room.round++;
   room.phase = 'playing';
   room.black = drawBlack(room);
   room.submissions = [];
   room.roundResult = null;
+  room.votes = {};
+  room.revealed = [];
+  room.roundStartedAt = Date.now();
 
   const czarId = currentCzarId(room);
   for (const p of room.players.values()) {
@@ -275,6 +340,12 @@ function startRound(room) {
     const need = room.settings.handSize - p.hand.length;
     if (need > 0) p.hand.push(...drawWhite(room, need));
   }
+  if (room.settings.rando) {
+    const need = room.black.p || 1;
+    const picks = drawWhiteNoBlank(room, need);
+    if (picks.length === need) room.submissions.push({ id: newId(), playerId: RANDO_ID, picks });
+  }
+  setDeadline(room);
 }
 
 function submitPicks(room, playerId, picks) {
@@ -282,16 +353,29 @@ function submitPicks(room, playerId, picks) {
   if (!player || room.phase !== 'playing' || player.isCzar || player.submitted) return false;
   const need = room.black.p || 1;
   if (!Array.isArray(picks) || picks.length !== need) return false;
-  // verify cards come from player's hand and remove them
-  const hand = player.hand;
+  // validate against a copy of the hand so a bad pick leaves the hand untouched
+  const hand = player.hand.slice();
   const chosen = [];
-  for (const t of picks) {
-    const idx = hand.indexOf(t);
+  let written = false;
+  for (const raw of picks) {
+    if (typeof raw !== 'string') return false;
+    if (raw.startsWith(BLANK)) {
+      const text = raw.slice(BLANK.length).replace(/^:/, '').trim().slice(0, MAX_WRITTEN);
+      const bi = hand.indexOf(BLANK);
+      if (!text || bi === -1) return false;
+      hand.splice(bi, 1);
+      chosen.push(text);
+      written = true;
+      continue;
+    }
+    const idx = hand.indexOf(raw);
     if (idx === -1) return false;
     chosen.push(hand.splice(idx, 1)[0]);
   }
-  room.submissions.push({ id: newId(), playerId, picks: chosen });
+  player.hand = hand;
+  room.submissions.push({ id: newId(), playerId, picks: chosen, written });
   player.submitted = true;
+  if (player.stats) { player.stats.submitMs += Date.now() - room.roundStartedAt; player.stats.submits++; }
   shuffleSubmissionsForCzar(room);
   maybeAllSubmitted(room);
   return true;
@@ -302,42 +386,105 @@ function shuffleSubmissionsForCzar(room) {
   room.submissions = shuffle(room.submissions);
 }
 
+function humanSubmissions(room) {
+  return room.submissions.filter(s => s.playerId !== RANDO_ID);
+}
+
 function maybeAllSubmitted(room) {
   const eligible = [...room.players.values()].filter(p => !p.isCzar);
   if (eligible.length >= 1 && eligible.every(p => p.submitted)) {
     room.phase = 'judging';
+    setDeadline(room);
   }
 }
 
-function chooseWinner(room, judgePlayerId, submissionId) {
-  if (room.phase !== 'judging') return false;
+/** Award the round to a submission (Czar's pick or vote tally). */
+function awardWinner(room, sub, voteCounts) {
+  const rando = sub.playerId === RANDO_ID;
+  const winner = rando ? null : room.players.get(sub.playerId);
+  if (!rando && !winner) return false;
   const czarId = currentCzarId(room);
-  if (czarId !== judgePlayerId) return false;
-  const sub = room.submissions.find(s => s.id === submissionId);
-  if (!sub) return false;
-  const winner = room.players.get(sub.playerId);
-  if (!winner) return false;
-  winner.score++;
+  if (winner) {
+    winner.score++;
+    if (sub.written && winner.stats) winner.stats.blankWins++;
+  } else {
+    room.randoWins++;
+  }
+  room.history.push({
+    round: room.round, black: room.black, picks: sub.picks,
+    winnerName: nameOf(room, sub.playerId), winnerId: sub.playerId, czarId,
+    ms: Date.now() - room.roundStartedAt, rando, written: !!sub.written,
+  });
   // the winning point ends the game straight away; otherwise show the round result
-  room.phase = winner.score >= room.settings.scoreToWin ? 'gameover' : 'roundEnd';
+  room.phase = winner && winner.score >= room.settings.scoreToWin ? 'gameover' : 'roundEnd';
+  const rest = room.submissions.filter(s => s !== sub);
+  if (voteCounts) rest.sort((a, b) => (voteCounts[b.id] || 0) - (voteCounts[a.id] || 0));
   room.roundResult = {
-    winnerName: winner.name,
-    winnerPlayerId: winner.id,
+    winnerName: nameOf(room, sub.playerId),
+    winnerPlayerId: sub.playerId,
     winningPicks: sub.picks,
+    rando,
     // the reveal: who played what, winner first
-    submissions: [sub, ...room.submissions.filter(s => s !== sub)].map(s => {
-      const p = room.players.get(s.playerId);
-      return { playerName: p ? p.name : '?', picks: s.picks, winner: s === sub };
-    }),
+    submissions: [sub, ...rest].map(s => ({
+      playerName: nameOf(room, s.playerId), picks: s.picks, winner: s === sub, written: !!s.written,
+      ...(voteCounts ? { votes: voteCounts[s.id] || 0 } : {}),
+    })),
   };
+  room.deadline = null;
   return true;
 }
 
-/** Host: stop waiting on stragglers and send what's on the table to the Czar. */
-function skipWaiting(room) {
-  if (room.phase !== 'playing' || !room.submissions.length) return false;
-  room.phase = 'judging';
+function chooseWinner(room, judgePlayerId, submissionId) {
+  if (room.phase !== 'judging' || room.settings.judging === 'vote') return false;
+  if (currentCzarId(room) !== judgePlayerId) return false;
+  const sub = room.submissions.find(s => s.id === submissionId);
+  if (!sub) return false;
+  return awardWinner(room, sub);
+}
+
+/** Czar flips a pile face-up for the whole table (and the TV). */
+function revealPile(room, playerId, submissionId) {
+  if (room.phase !== 'judging' || currentCzarId(room) !== playerId) return false;
+  if (!room.submissions.some(s => s.id === submissionId)) return false;
+  if (!room.revealed.includes(submissionId)) room.revealed.push(submissionId);
   return true;
+}
+
+/** Voting mode: one vote per player, never for your own card. Tallies once everyone has voted. */
+function castVote(room, playerId, submissionId) {
+  if (room.phase !== 'judging' || room.settings.judging !== 'vote') return false;
+  const player = room.players.get(playerId);
+  const sub = room.submissions.find(s => s.id === submissionId);
+  if (!player || !sub || sub.playerId === playerId) return false;
+  room.votes[playerId] = submissionId;
+  const everyone = [...room.players.keys()].every(id => room.votes[id]);
+  if (everyone) tallyVotes(room);
+  return true;
+}
+
+function tallyVotes(room) {
+  const counts = {};
+  for (const id of Object.keys(room.votes)) {
+    if (!room.players.has(id)) continue;
+    counts[room.votes[id]] = (counts[room.votes[id]] || 0) + 1;
+  }
+  const subs = room.submissions.filter(s => counts[s.id]);
+  if (!subs.length) return false;
+  const top = Math.max(...subs.map(s => counts[s.id]));
+  const tied = subs.filter(s => counts[s.id] === top);
+  return awardWinner(room, tied[randomInt(tied.length)], counts);
+}
+
+/** Host: stop waiting on stragglers — send the table to the Czar, or tally the votes so far. */
+function skipWaiting(room) {
+  if (room.phase === 'playing') {
+    if (!humanSubmissions(room).length) return false;
+    room.phase = 'judging';
+    setDeadline(room);
+    return true;
+  }
+  if (room.phase === 'judging' && room.settings.judging === 'vote') return tallyVotes(room);
+  return false;
 }
 
 /** Host: abandon the current round (nobody scores); played cards are discarded. */
@@ -345,8 +492,29 @@ function skipRound(room) {
   if (room.phase !== 'playing' && room.phase !== 'judging') return false;
   discard(room, room.submissions.flatMap(s => s.picks));
   room.submissions = [];
+  room.votes = {};
   room.roundResult = { skipped: true };
   room.phase = 'roundEnd';
+  room.deadline = null;
+  return true;
+}
+
+/** Any client may report that the round timer ran out; the server checks its own clock. */
+function timeUp(room) {
+  if (!room.deadline || Date.now() < room.deadline - 1500) return false;
+  if (room.phase === 'playing') return skipWaiting(room) || skipRound(room);
+  if (room.phase === 'judging') return skipWaiting(room) || skipRound(room);
+  return false;
+}
+
+/** House rule: trade a point for a fresh hand (before you've played this round). */
+function redrawHand(room, playerId) {
+  const player = room.players.get(playerId);
+  if (!player || room.phase !== 'playing' || player.isCzar || player.submitted || player.score < 1) return false;
+  player.score--;
+  discard(room, player.hand);
+  player.hand = drawWhite(room, room.settings.handSize);
+  if (player.stats) player.stats.redraws++;
   return true;
 }
 
@@ -360,26 +528,53 @@ function playAgain(room) {
 
 /** Host: drop back to the lobby (keeps players and scores on screen until the next start). */
 function backToLobby(room) {
+  discard(room, room.submissions.flatMap(s => s.picks));
   room.phase = 'lobby';
   room.black = null;
   room.roundResult = null;
   room.submissions = [];
-  for (const p of room.players.values()) { p.hand = []; p.submitted = false; p.isCzar = false; }
+  room.deadline = null;
+  for (const p of room.players.values()) { discard(room, p.hand); p.hand = []; p.submitted = false; p.isCzar = false; }
   return true;
 }
 
 /** Host: change settings while in the lobby. Returns an error string or null. */
 function updateSettings(room, s) {
   if (room.phase !== 'lobby') return 'Settings can only change in the lobby.';
-  s = s || {};
-  if (Array.isArray(s.packs)) {
-    const valid = new Set(cards.packs.map(p => p.id));
-    room.settings.packs = [...new Set(s.packs.map(Number).filter(n => valid.has(n)))];
-  }
-  if (s.scoreToWin !== undefined) room.settings.scoreToWin = clampInt(s.scoreToWin, 1, 50, DEFAULT_SETTINGS.scoreToWin);
-  if (s.handSize !== undefined) room.settings.handSize = clampInt(s.handSize, 4, 20, DEFAULT_SETTINGS.handSize);
-  if (s.revealSubmissions !== undefined) room.settings.revealSubmissions = !!s.revealSubmissions;
+  applySettings(room, s, false);
   return null;
+}
+
+// ---------------------------------------------------------------- awards
+
+function computeAwards(room) {
+  const ps = [...room.players.values()];
+  const awards = [];
+  const avg = p => (p.stats && p.stats.submits >= 2) ? p.stats.submitMs / p.stats.submits : null;
+  const timed = ps.filter(p => avg(p) !== null);
+  if (timed.length >= 2) {
+    const fast = timed.reduce((a, b) => (avg(a) <= avg(b) ? a : b));
+    const slow = timed.reduce((a, b) => (avg(a) >= avg(b) ? a : b));
+    if (fast !== slow) {
+      awards.push({ title: 'Quick draw', name: fast.name, detail: (avg(fast) / 1000).toFixed(1) + 's to play, on average' });
+      awards.push({ title: 'Slowpoke', name: slow.name, detail: (avg(slow) / 1000).toFixed(1) + 's to play, on average' });
+    }
+  }
+  const champ = ps.slice().sort((a, b) => b.score - a.score)[0];
+  if (champ) {
+    const given = {};
+    for (const h of room.history) if (h.winnerId === champ.id && h.czarId && h.czarId !== champ.id) given[h.czarId] = (given[h.czarId] || 0) + 1;
+    const [kingId, n] = Object.entries(given).sort((a, b) => b[1] - a[1])[0] || [];
+    if (n >= 2) awards.push({ title: 'Kingmaker', name: nameOf(room, kingId), detail: 'handed ' + champ.name + ' ' + n + ' of their points' });
+  }
+  const wordsmith = ps.filter(p => p.stats && p.stats.blankWins > 0).sort((a, b) => b.stats.blankWins - a.stats.blankWins)[0];
+  if (wordsmith) awards.push({ title: 'Wordsmith', name: wordsmith.name, detail: 'won ' + wordsmith.stats.blankWins + ' round' + (wordsmith.stats.blankWins === 1 ? '' : 's') + ' with a card they wrote' });
+  if (room.randoWins > 0) awards.push({ title: 'Beaten by a random card', name: 'Everyone', detail: RANDO_NAME + ' took ' + room.randoWins + ' round' + (room.randoWins === 1 ? '' : 's') });
+  const dry = ps.filter(p => p.score === 0 && p.stats && p.stats.submits >= 3).sort((a, b) => b.stats.submits - a.stats.submits)[0];
+  if (dry) awards.push({ title: 'Participation trophy', name: dry.name, detail: dry.stats.submits + ' cards played, zero points' });
+  const redrawer = ps.filter(p => p.stats && p.stats.redraws > 0).sort((a, b) => b.stats.redraws - a.stats.redraws)[0];
+  if (redrawer) awards.push({ title: 'Fresh start', name: redrawer.name, detail: 'traded ' + redrawer.stats.redraws + ' point' + (redrawer.stats.redraws === 1 ? '' : 's') + ' for a new hand' });
+  return awards;
 }
 
 // ---------------------------------------------------------------- persistence (Durable Object host)
@@ -404,10 +599,14 @@ function serialize(room) {
     meta[k] = room[k];
   }
   meta.players = players;
+  const extra = [];
+  const base = idx.white.size;
+  const enc = t => { const i = idx.white.get(t); return i !== undefined ? i : base + (extra.push(t) - 1); };
   const decks = {
-    white: room.whiteDeck.map(t => idx.white.get(t)),
+    white: room.whiteDeck.map(enc),
     black: room.blackDeck.map(c => idx.black.get(c.t + '\u0000' + c.p)),
-    discard: room.whiteDiscard.map(t => idx.white.get(t)),
+    discard: room.whiteDiscard.map(enc),
+    extra,
   };
   return { meta, decks, deckGen: room.deckGen };
 }
@@ -419,9 +618,11 @@ function deserialize(meta, decks) {
   for (const p of meta.players) room.players.set(p.id, { ...p, connected: false, socketId: null });
   if (decks) {
     const lists = deckLists(room.settings.packs);
-    room.whiteDeck = decks.white.map(i => lists.white[i]).filter(t => t !== undefined);
+    const extra = decks.extra || [];
+    const dec = i => (i < lists.white.length ? lists.white[i] : extra[i - lists.white.length]);
+    room.whiteDeck = decks.white.map(dec).filter(t => t !== undefined);
     room.blackDeck = decks.black.map(i => lists.black[i]).filter(c => c !== undefined);
-    room.whiteDiscard = decks.discard.map(i => lists.white[i]).filter(t => t !== undefined);
+    room.whiteDiscard = decks.discard.map(dec).filter(t => t !== undefined);
   }
   return room;
 }
@@ -483,7 +684,8 @@ function nextRound(room) {
  */
 function stateFor(room, player) {
   const czarId = currentCzarId(room);
-  const isCzar = player && player.id === czarId;
+  const isCzar = !!player && player.id === czarId;
+  const vote = room.settings.judging === 'vote';
   const players = [...room.players.values()].map(p => ({
     id: p.id,
     name: p.name,
@@ -491,6 +693,7 @@ function stateFor(room, player) {
     connected: p.connected || !!p.agent,
     submitted: p.submitted,
     isCzar: p.id === czarId,
+    voted: vote && room.phase === 'judging' ? !!room.votes[p.id] : undefined,
   }));
 
   const base = {
@@ -503,33 +706,51 @@ function stateFor(room, player) {
       handSize: room.settings.handSize,
       packsSelected: room.settings.packs.length,
       revealSubmissions: !!room.settings.revealSubmissions,
+      blankCards: room.settings.blankCards || 0,
+      rando: !!room.settings.rando,
+      timerSeconds: room.settings.timerSeconds || 0,
+      judging: room.settings.judging || 'czar',
     },
     players,
     czarId,
+    deadline: room.deadline || null,
+    serverNow: Date.now(),
     you: player ? {
       id: player.id,
       name: player.name,
       isCzar,
       hand: player.hand,
       submitted: player.submitted,
+      voted: vote ? !!room.votes[player.id] : false,
+      canRedraw: room.phase === 'playing' && !isCzar && !player.submitted && player.score >= 1,
     } : null,
     black: room.black,
     pick: room.black ? (room.black.p || 1) : 1,
   };
 
   if (room.phase === 'playing') {
-    base.submissionCount = room.submissions.length;
+    base.submissionCount = humanSubmissions(room).length;
     base.expectedSubmissions = players.filter(p => !p.isCzar).length;
-    base.mySubmission = player && room.submissions.find(s => s.playerId === player.id)
-      ? { picks: room.submissions.find(s => s.playerId === player.id).picks } : null;
+    const mine = player && room.submissions.find(s => s.playerId === player.id);
+    base.mySubmission = mine ? { picks: mine.picks } : null;
   }
 
   if (room.phase === 'judging') {
-    // Czar always sees submissions; in table-read mode everyone does (still anonymized)
-    if (isCzar || room.settings.revealSubmissions) {
-      base.submissions = room.submissions.map(s => ({ id: s.id, picks: s.picks }));
-    }
+    // Piles are anonymous. The Czar sees every face; everyone else sees the ones the Czar has
+    // flipped (all of them in table-read or voting mode). Spectators follow the flips too.
+    const seeAll = isCzar || vote || room.settings.revealSubmissions;
+    base.submissions = room.submissions.map(s => {
+      const revealed = seeAll || room.revealed.includes(s.id);
+      const o = { id: s.id, revealed };
+      if (revealed) o.picks = s.picks;
+      if (vote && player && s.playerId === player.id) o.mine = true;
+      return o;
+    });
     base.judgeId = czarId;
+    if (vote) {
+      base.voteCount = Object.keys(room.votes).filter(id => room.players.has(id)).length;
+      base.expectedVotes = room.players.size;
+    }
   }
 
   if ((room.phase === 'roundEnd' || room.phase === 'gameover') && room.roundResult) {
@@ -540,6 +761,8 @@ function stateFor(room, player) {
     base.finalScores = [...room.players.values()]
       .sort((a, b) => b.score - a.score)
       .map(p => ({ name: p.name, score: p.score }));
+    base.awards = computeAwards(room);
+    base.hits = room.history.map(h => ({ black: h.black, picks: h.picks, winnerName: h.winnerName, rando: h.rando }));
   }
 
   return base;
@@ -562,10 +785,17 @@ module.exports = {
   startGame,
   submitPicks,
   chooseWinner,
+  revealPile,
+  castVote,
   skipWaiting,
   skipRound,
+  timeUp,
+  redrawHand,
   playAgain,
   nextRound,
   stateFor,
   currentCzarId,
+  BLANK,
+  RANDO_ID,
+  RANDO_NAME,
 };

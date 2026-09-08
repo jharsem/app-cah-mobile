@@ -1,6 +1,6 @@
 {
   "name": "cah-mobile",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Mobile-first Cards Against Humanity clone — play over LAN or the internet",
   "main": "server/index.js",
   "scripts": {

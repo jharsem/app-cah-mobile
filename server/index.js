@@ -44,14 +44,22 @@ function ctxFor(room) {
     room,
     broadcast() {
       room.lastActivity = Date.now();
+      let publicState = null;
       for (const c of conns) {
+        if (c.ws.readyState !== c.ws.OPEN) continue;
+        if (c.spectator) {
+          publicState = publicState || JSON.stringify({ ev: 'state', data: game.stateFor(room, null) });
+          c.ws.send(publicState);
+          continue;
+        }
         const p = c.playerId && room.players.get(c.playerId);
-        if (p && c.ws.readyState === c.ws.OPEN) c.ws.send(JSON.stringify({ ev: 'state', data: game.stateFor(room, p) }));
+        if (p) c.ws.send(JSON.stringify({ ev: 'state', data: game.stateFor(room, p) }));
       }
     },
     sendTo(playerId, msg) { for (const c of forPlayer(playerId)) c.ws.send(JSON.stringify(msg)); },
     disconnect(playerId) { for (const c of forPlayer(playerId)) { c.playerId = null; c.ws.close(1000, 'replaced'); } },
-    attach(conn, player) { conn.playerId = player.id; },
+    attach(conn, player) { conn.playerId = player.id; conn.spectator = false; },
+    attachSpectator(conn) { conn.playerId = null; conn.spectator = true; },
     onRoomEmpty() { game.rooms.delete(room.code); connsByRoom.delete(room.code); },
   };
 }

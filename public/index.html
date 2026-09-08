@@ -52,6 +52,8 @@
           <h2>Players <span id="player-count" class="badge">0</span></h2>
           <ul id="lobby-players" class="player-list"></ul>
           <div class="hint" id="lobby-hint">Waiting for players… share the code <b id="lobby-code2"></b> with friends.</div>
+          <div class="hint" id="lobby-rules"></div>
+          <button class="btn wide tv-btn" data-action="tv">📺 TV mode <span class="sub">open on a big screen</span></button>
         </div>
         <div id="host-settings" class="panel slim hidden">
           <h2>Game settings</h2>
@@ -59,9 +61,25 @@
             <label>First to <input id="set-score" type="number" min="1" max="50" value="5" /> points</label>
             <label>Hand size <input id="set-hand" type="number" min="4" max="20" value="10" /></label>
           </div>
-          <label class="check-row"><input type="checkbox" id="set-reveal" /> <span><b>Table-read mode</b> — everyone sees the submissions while the Czar decides</span></label>
           <button id="btn-packs" class="btn wide">Card packs <span id="pack-count" class="badge"></span></button>
           <div id="pack-summary" class="pack-summary"></div>
+        </div>
+        <div id="house-rules" class="panel slim hidden">
+          <h2>House rules</h2>
+          <div class="setting-row">
+            <label>Judging
+              <select id="set-judging"><option value="czar">Card Czar</option><option value="vote">Everyone votes</option></select>
+            </label>
+            <label>Round timer
+              <select id="set-timer"><option value="0">Off</option><option value="30">30 s</option><option value="60">60 s</option><option value="90">90 s</option><option value="120">2 min</option></select>
+            </label>
+          </div>
+          <div class="setting-row">
+            <label>Blank cards <input id="set-blanks" type="number" min="0" max="20" value="0" /></label>
+          </div>
+          <label class="check-row"><input type="checkbox" id="set-rando" /> <span><b>Rando Cardrissian</b> — a random card plays every round. If it wins, nobody scores.</span></label>
+          <label class="check-row"><input type="checkbox" id="set-reveal" /> <span><b>Table-read mode</b> — everyone sees every submission while the Czar decides</span></label>
+          <div class="hint">Anyone with a point can trade it for a fresh hand before playing.</div>
         </div>
         <button id="btn-start" class="btn primary big hidden">Start game</button>
         <div id="lobby-wait" class="hint center hidden">Waiting for the host to start…</div>
@@ -98,6 +116,21 @@
           <label class="check"><input type="checkbox" id="show-community" /> Show community packs</label>
         </div>
         <div id="pack-list" class="pack-list"></div>
+      </div>
+    </div>
+
+    <!-- ============ BLANK CARD EDITOR ============ -->
+    <div id="blank-modal" class="modal hidden">
+      <div class="modal-box blank-box">
+        <header class="modal-head"><h2>✏️ Write your own</h2></header>
+        <div class="modal-tools">
+          <textarea id="blank-text" maxlength="80" rows="3" placeholder="Something terrible…"></textarea>
+          <div class="hint"><span id="blank-count">0</span>/80</div>
+          <div class="join-row">
+            <button class="btn" data-action="blank-cancel">Cancel</button>
+            <button class="btn primary" data-action="blank-done" style="flex:1">Use this card</button>
+          </div>
+        </div>
       </div>
     </div>
 
