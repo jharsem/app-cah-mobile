@@ -153,11 +153,7 @@ function removePlayer(room, playerId) {
   room.czarOrder = room.czarOrder.filter(id => id !== playerId);
   if (orderIdx !== -1 && orderIdx < room.czarIdx) room.czarIdx--;
   room.czarIdx = room.czarOrder.length ? room.czarIdx % room.czarOrder.length : 0;
-  if (room.hostId === playerId) {
-    // Promote first remaining connected player, else any
-    const next = [...room.players.values()].find(x => x.connected) || room.players.values().next().value || null;
-    room.hostId = next ? next.id : null;
-  }
+  if (room.hostId === playerId) room.hostId = pickHost(room);
   // If it was this player's submissions, drop them
   room.submissions = room.submissions.filter(s => s.playerId !== playerId);
   if (!midRound) return;
@@ -178,6 +174,29 @@ function removePlayer(room, playerId) {
   }
   // The leaver may have been the last one everyone was waiting on
   if (room.phase === 'playing') maybeAllSubmitted(room);
+}
+
+const AGENT_TIMEOUT = 90e3;   // an agent that hasn't called the API for this long counts as away
+
+/** Is this player reachable right now? Humans by socket, agents by recent API activity. */
+function isPresent(p) {
+  if (p.agent) return p.connected && Date.now() - (p.lastSeen || 0) < AGENT_TIMEOUT;
+  return !!p.connected;
+}
+
+/** Who should hold the host role: a present human, then a present bot, then anyone. */
+function pickHost(room) {
+  const ps = [...room.players.values()];
+  const next = ps.find(p => !p.agent && isPresent(p)) || ps.find(p => isPresent(p)) || ps[0] || null;
+  return next ? next.id : null;
+}
+
+/** Can this player act as host? The host, or anyone present while the host is away. */
+function canActAsHost(room, playerId) {
+  if (room.hostId === playerId) return true;
+  const host = room.players.get(room.hostId);
+  const me = room.players.get(playerId);
+  return !!me && isPresent(me) && (!host || !isPresent(host));
 }
 
 // ---------------------------------------------------------------- decks
@@ -690,7 +709,8 @@ function stateFor(room, player) {
     id: p.id,
     name: p.name,
     score: p.score,
-    connected: p.connected || !!p.agent,
+    connected: isPresent(p),
+    agent: !!p.agent,
     submitted: p.submitted,
     isCzar: p.id === czarId,
     voted: vote && room.phase === 'judging' ? !!room.votes[p.id] : undefined,
@@ -713,6 +733,7 @@ function stateFor(room, player) {
     },
     players,
     czarId,
+    hostAway: !!room.hostId && !isPresent(room.players.get(room.hostId) || {}),
     deadline: room.deadline || null,
     serverNow: Date.now(),
     you: player ? {
@@ -776,6 +797,9 @@ module.exports = {
   newRoom,
   randomCode,
   getRoom,
+  isPresent,
+  pickHost,
+  canActAsHost,
   backToLobby,
   updateSettings,
   serialize,

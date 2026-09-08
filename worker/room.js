@@ -64,7 +64,8 @@ export class RoomDO {
   async alarm() {
     if (!this.room) return;
     const idle = Date.now() - this.room.lastActivity > IDLE_TTL;
-    if (idle && this.ctx.getWebSockets().length === 0) return this.destroy();
+    const anyAgent = [...this.room.players.values()].some(p => game.isPresent(p));
+    if (idle && !anyAgent && this.ctx.getWebSockets().length === 0) return this.destroy();
     await this.ctx.storage.setAlarm(Date.now() + REAP_EVERY);
   }
 

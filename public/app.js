@@ -545,9 +545,10 @@
           <div class="who">${esc(r.winnerName)}</div></div>`;
       }
     }
-    const isHost = amHost();
+    const isHost = amHost() || (state.hostAway && !!state.you);
     $('#play-area').innerHTML = revealHTML(r) + (isHost
-      ? `<button id="btn-next" class="btn primary big">Next round →</button>`
+      ? `${state.hostAway && !amHost() ? '<div class="hint center">The host is away — anyone can deal the next round.</div>' : ''}
+         <button id="btn-next" class="btn primary big">Next round →</button>`
       : (state.you ? `<div class="hint center">Waiting for the host to deal the next round…</div>` : ''));
     if (isHost) $('#btn-next').addEventListener('click', () => {
       socket.emit('nextRound', {}, (res) => { if (res && res.error) toast(res.error, true); });
@@ -564,7 +565,7 @@
       <div class="who">🏆 ${esc(state.finalScores[0].name)}</div></div>`;
     $('#view-game').classList.remove('compact');
     $('#submission-area').innerHTML = scoreStrip();
-    const isHost = amHost();
+    const isHost = amHost() || (state.hostAway && !!state.you);
     const awards = (state.awards || []).map(a => `<div class="award"><div class="t">${esc(a.title)}</div><div class="n">${esc(a.name)}</div><div class="d">${esc(a.detail)}</div></div>`).join('');
     const hits = (state.hits || []).map(h => {
       let q = esc(h.black.t);
@@ -584,7 +585,8 @@
           <span class="tag host">${p.score} point${p.score === 1 ? '' : 's'}</span></li>`).join('')}
         </ul>
       </div>
-      ${isHost ? `<button id="btn-again" class="btn primary big" style="margin-top:12px;">Play again</button>
+      ${isHost ? `${state.hostAway && !amHost() ? '<div class="hint center" style="margin-top:12px">The host is away — anyone can continue.</div>' : ''}
+                  <button id="btn-again" class="btn primary big" style="margin-top:12px;">Play again</button>
                   <button id="btn-lobby" class="btn big" style="margin-top:10px;">Back to lobby</button>`
                : (state.you ? '<div class="hint center">Waiting for the host…</div>' : '')}`;
     if (isHost) {

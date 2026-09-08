@@ -19,10 +19,12 @@
  */
 const game = require('./game');
 
-function hostOnly(ctx, conn) {
+function hostOnly(ctx, conn, { orHostAway = false } = {}) {
   const player = ctx.room.players.get(conn.playerId);
   if (!player) return { error: 'Not in a room.' };
-  if (ctx.room.hostId !== player.id) return { error: 'Only the host can do that.' };
+  if (ctx.room.hostId !== player.id) {
+    if (!orHostAway || !game.canActAsHost(ctx.room, player.id)) return { error: 'Only the host can do that.' };
+  }
   return { player };
 }
 
@@ -38,8 +40,10 @@ const handlers = {
       ctx.disconnect(existing.id);
     }
     const player = game.addPlayer(room, name);
-    if (!room.hostId) room.hostId = player.id;
     player.connected = true;
+    // no host, or a bot holding the role while a human is here: the human takes it
+    const host = room.hostId && room.players.get(room.hostId);
+    if (!host || host.agent) room.hostId = player.id;
     ctx.attach(conn, player);
     ctx.broadcast();
     return { ok: true, code: room.code };
@@ -125,7 +129,7 @@ const handlers = {
   },
 
   playAgain(ctx, conn) {
-    const h = hostOnly(ctx, conn); if (h.error) return h;
+    const h = hostOnly(ctx, conn, { orHostAway: true }); if (h.error) return h;
     if (!game.playAgain(ctx.room)) return { error: 'Need at least 3 players for a rematch.' };
     ctx.broadcast();
     return { ok: true };
@@ -146,14 +150,14 @@ const handlers = {
   },
 
   nextRound(ctx, conn) {
-    const h = hostOnly(ctx, conn); if (h.error) return h;
+    const h = hostOnly(ctx, conn, { orHostAway: true }); if (h.error) return h;
     if (!game.nextRound(ctx.room)) return { error: 'Cannot advance.' };
     ctx.broadcast();
     return { ok: true };
   },
 
   backToLobby(ctx, conn) {
-    const h = hostOnly(ctx, conn); if (h.error) return h;
+    const h = hostOnly(ctx, conn, { orHostAway: true }); if (h.error) return h;
     game.backToLobby(ctx.room);
     ctx.broadcast();
     return { ok: true };

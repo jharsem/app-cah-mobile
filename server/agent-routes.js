@@ -22,7 +22,8 @@ function version(room) {
     room.round,
     room.phase,
     room.submissions.length,
-    [...room.players.values()].filter(p => p.connected || p.agent).length,
+    [...room.players.values()].filter(p => game.isPresent(p)).length,
+    room.hostId,
     [...room.players.values()].map(p => p.score).join('.'),
     Object.keys(room.votes || {}).length,
     (room.revealed || []).length,
@@ -39,12 +40,14 @@ function auth(room, playerId, token) {
   if (player.agentToken && player.agentToken !== token) {
     return { error: 'Bad token — rejoin to get a new one.', status: 403 };
   }
+  if (player.agent) player.lastSeen = Date.now();
   return { player };
 }
 
 function seatAgent(player) {
   player.agent = true;
   player.connected = true;
+  player.lastSeen = Date.now();
   player.agentToken = newToken();
 }
 
@@ -62,12 +65,14 @@ function createHost(ctx, name) {
 const fail = (status, error) => ({ status, body: { ok: false, error } });
 
 /** Wraps a route so the common auth dance happens once. */
-function authed(fn, { host = false } = {}) {
+function authed(fn, { host = false, orHostAway = false } = {}) {
   return async (ctx, req) => {
     const params = { ...req.query, ...req.body };
     const a = auth(ctx.room, params.playerId, params.token);
     if (a.error) return fail(a.status, a.error);
-    if (host && ctx.room.hostId !== a.player.id) return fail(403, 'Only the host can do that.');
+    if (host && ctx.room.hostId !== a.player.id) {
+      if (!orHostAway || !game.canActAsHost(ctx.room, a.player.id)) return fail(403, 'Only the host can do that.');
+    }
     return fn(ctx, req, a.player);
   };
 }
@@ -175,19 +180,19 @@ const routes = {
     if (!game.playAgain(ctx.room)) return fail(400, 'Not at game over, or fewer than 3 players seated.');
     ctx.broadcast();
     return { status: 200, body: payload(ctx.room, player) };
-  }, { host: true }),
+  }, { host: true, orHostAway: true }),
 
   '/nextRound': authed(async (ctx, req, player) => {
     if (!game.nextRound(ctx.room)) return fail(400, 'Cannot advance right now.');
     ctx.broadcast();
     return { status: 200, body: payload(ctx.room, player) };
-  }, { host: true }),
+  }, { host: true, orHostAway: true }),
 
   '/backToLobby': authed(async (ctx, req, player) => {
     game.backToLobby(ctx.room);
     ctx.broadcast();
     return { status: 200, body: payload(ctx.room, player) };
-  }, { host: true }),
+  }, { host: true, orHostAway: true }),
 };
 
 /** Dispatch a request whose path is relative to /api/agent (e.g. '/state'). */

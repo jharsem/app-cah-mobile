@@ -121,11 +121,22 @@ async function join() {
         log(`round ${s.round}: Czar is judging… 🤞 (idle ${idleFor}s)`);
       }
     } else if (s.phase === 'roundEnd') {
+      if (s.hostId === me.playerId) {
+        // I've been promoted to host (the human left): keep the table moving
+        log(`round ${s.round}: I'm host now — dealing the next round in 4s`);
+        await new Promise(r => setTimeout(r, 4000));
+        await api('/api/agent/nextRound', authBody);
+      }
       if (s.roundResult && s.roundResult.skipped) log(`round ${s.round}: skipped — no point`);
       else if (s.roundResult && s.roundResult.rando) log(`round ${s.round}: Rando Cardrissian won with ${s.roundResult.winningPicks.map(p => `"${p}"`).join(' + ')} — shame on us all`);
       else log(`round ${s.round}: point to ${s.roundResult.winnerName} for ${s.roundResult.winningPicks.map(p => `"${p}"`).join(' + ')}`);
     } else if (s.phase === 'gameover') {
       log('GAME OVER — final scores:', s.finalScores.map(p => `${p.name}:${p.score}`).join(', '));
+      if (s.hostId === me.playerId) {
+        log('I\'m host at game over — back to the lobby in 20s so the humans can regroup');
+        await new Promise(r => setTimeout(r, 20000));
+        await api('/api/agent/backToLobby', authBody);
+      }
       if (STAY) {
         log('staying seated for a rematch…');
       } else {

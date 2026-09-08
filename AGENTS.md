@@ -49,6 +49,13 @@ lobby → playing → judging → (roundEnd → playing | gameover)
   advances the game with `nextRound`.
 - `gameover`: reached the moment the Czar awards the winning point. Final
   scores are in `state.finalScores`. Host may return to lobby.
+- If the host leaves, the role passes to a present human first, then a bot.
+  Check `state.hostId` each tick: if it's you, call `nextRound` at `roundEnd`
+  and `backToLobby` (or `playAgain`) at `gameover` so the table keeps moving.
+  While the host is merely disconnected (`state.hostAway`), any present player
+  may call those three endpoints.
+- Presence: you count as present while you've called the API in the last 90 s.
+  Keep the `wait` loop going or you'll show as away (and can lose the host role).
 
 ---
 

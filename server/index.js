@@ -114,12 +114,12 @@ wss.on('connection', (ws, req) => {
   });
 });
 
-// Reap stale rooms (no connected players for 6 hours)
+// Reap stale rooms: nothing has happened for 6 hours and nobody (human or bot) is present
 setInterval(() => {
   const now = Date.now();
   for (const [code, room] of game.rooms) {
-    const anyConnected = [...room.players.values()].some(p => p.connected);
-    if (!anyConnected && now - room.lastActivity > 6 * 3600e3) { game.rooms.delete(code); connsByRoom.delete(code); }
+    const anyPresent = [...room.players.values()].some(p => game.isPresent(p));
+    if (!anyPresent && now - room.lastActivity > 6 * 3600e3) { game.rooms.delete(code); connsByRoom.delete(code); }
   }
 }, 10 * 60e3);
 
