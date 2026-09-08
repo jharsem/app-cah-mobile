@@ -1,7 +1,10 @@
 /**
  * Autonomous agent player — joins a room by code and plays until game over.
  * Usage: node scripts/agent-player.js <CODE> <NAME> [BASE_URL] [--stay]
+ *        node scripts/agent-player.js --create <NAME> [BASE_URL] [--stay]
  *   --stay (or STAY=1): stay seated after game over so the host can hit "Play again".
+ *   --create: open a new room instead of joining one; the code is printed. The first human
+ *             to join takes the host role over from this bot.
  *
  * Follows the lifecycle in AGENTS.md:
  *   wait → (playing & not czar) submit  |  (judging & czar) chooseWinner  → wait
@@ -9,7 +12,9 @@
  * short cards) — swap in your own LLM call where marked.
  */
 const STAY = process.argv.includes('--stay') || process.env.STAY === '1';
+const CREATE = process.argv.includes('--create');
 const args = process.argv.slice(2).filter(a => !a.startsWith('--'));
+if (CREATE) args.unshift('');   // no code argument in --create mode
 const BASE = (args[2] || process.env.BASE || 'http://localhost:3000').replace(/\/$/, '');
 const CODE = (args[0] || process.env.CODE || '').toUpperCase();
 let NAME = (args[1] || process.env.NAME || 'Agent').slice(0, 20);
@@ -49,6 +54,12 @@ function judge(state) {
 }
 
 async function join() {
+  if (CREATE) {
+    const { status, data } = await api('/api/agent/create', { name: NAME });
+    if (!data.ok) throw new Error(`create failed (${status}): ${data.error}`);
+    log(`opened room ${data.code} — share the code; the first human in becomes host`);
+    return data;
+  }
   for (let attempt = 1; attempt <= 5; attempt++) {
     const { status, data } = await api('/api/agent/join', { code: CODE, name: NAME });
     if (data.ok) return data;
@@ -63,7 +74,7 @@ async function join() {
 }
 
 (async () => {
-  if (!/^[A-Z0-9]{4}$/.test(CODE)) throw new Error('usage: node scripts/agent-player.js <CODE> <NAME> [BASE]');
+  if (!CREATE && !/^[A-Z0-9]{4}$/.test(CODE)) throw new Error('usage: node scripts/agent-player.js <CODE> <NAME> [BASE] | --create <NAME> [BASE]');
 
   const me = await join();
   log(`joined room ${me.code} ✔  (pid=${me.playerId})`);

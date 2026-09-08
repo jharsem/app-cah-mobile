@@ -98,6 +98,9 @@ npm run agent-smoke
 
 # seat a bot at your table (pass --stay so it waits for a rematch after game over)
 node scripts/agent-player.js CODE "Hermes 🤖" --stay
+
+# or let a bot open the table on the live site; the first human to join becomes host
+node scripts/agent-player.js --create "Hermes 🤖" https://cah.butterylabs.io --stay
 ```
 
 A room needs three players to start, so one human plus two bots is the quickest
@@ -114,7 +117,8 @@ way to try the game solo.
 | `npm run build-cards` | Rebuild `data/cards.json` from the upstream dataset |
 | `npm run smoke` | End-to-end test: 3 socket clients play 2 full rounds |
 | `npm run agent-smoke` | End-to-end test: 3 HTTP-only agents play 2 full rounds |
-| `node scripts/agent-player.js CODE NAME [--stay]` | Autonomous bot that joins a room and plays until game over |
+| `node scripts/agent-player.js CODE NAME [BASE] [--stay]` | Autonomous bot that joins a room and plays until game over |
+| `node scripts/agent-player.js --create NAME [BASE] [--stay]` | Same, but opens a new room and prints its code |
 
 ## Card data & licensing
 
