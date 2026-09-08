@@ -1,0 +1,19 @@
+{
+  "pages": [
+    { "id": "page-1", "name": "Game show" },
+    { "id": "page-2", "name": "Other directions" }
+  ],
+  "artboards": [
+    { "file": "Main.dc.html", "x": 0, "y": 0, "w": 390, "h": 844, "title": "B · Game show", "page": "page-1" },
+    { "file": "Current.dc.html", "x": 0, "y": 0, "w": 390, "h": 844, "title": "Current", "page": "page-2" },
+    { "file": "Deck.dc.html", "x": 520, "y": 0, "w": 390, "h": 844, "title": "A · Deck", "page": "page-2" },
+    { "file": "Editorial.dc.html", "x": 1040, "y": 0, "w": 390, "h": 844, "title": "C · Editorial", "page": "page-2" }
+  ],
+  "annotations": [
+    { "id": "note-chosen", "x": 520, "y": 0, "w": 360, "page": "page-1", "text": "Chosen direction. Built into the app on the design-explore branch: Anton + Archivo, yellow header band, segmented scoreboard, block shadows, squared cards.\nThe other sketches live on the next page." },
+    { "id": "note-current", "x": 0, "y": -170, "w": 390, "page": "page-2", "text": "Current look, for reference." },
+    { "id": "note-deck", "x": 520, "y": -170, "w": 390, "page": "page-2", "text": "A · Deck\nCard-first and tactile; the hand is a fan. Not chosen." },
+    { "id": "note-editorial", "x": 1040, "y": -170, "w": 390, "page": "page-2", "text": "C · Editorial\nOne serif question, numbered hand, minimal yellow. Not chosen." }
+  ],
+  "launch": { "view": "canvas", "page": "page-1" }
+}

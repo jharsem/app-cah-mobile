@@ -10,6 +10,9 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo:wght@500;600;700;800&display=swap" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -58,7 +61,7 @@
         <div id="host-settings" class="panel slim hidden">
           <h2>Game settings</h2>
           <div class="setting-row">
-            <label>First to <input id="set-score" type="number" min="1" max="50" value="5" /> points</label>
+            <label>Points to win <input id="set-score" type="number" min="1" max="50" value="5" /></label>
             <label>Hand size <input id="set-hand" type="number" min="4" max="20" value="10" /></label>
           </div>
           <button id="btn-packs" class="btn wide">Card packs <span id="pack-count" class="badge"></span></button>
