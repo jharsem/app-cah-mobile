@@ -1,0 +1,15 @@
+{
+  "artboards": [
+    { "file": "Current.dc.html", "x": 0, "y": 0, "w": 390, "h": 844, "title": "Current" },
+    { "file": "Main.dc.html", "x": 520, "y": 0, "w": 390, "h": 844, "title": "A · Deck" },
+    { "file": "GameShow.dc.html", "x": 1040, "y": 0, "w": 390, "h": 844, "title": "B · Game show" },
+    { "file": "Editorial.dc.html", "x": 1560, "y": 0, "w": 390, "h": 844, "title": "C · Editorial" }
+  ],
+  "annotations": [
+    { "id": "note-current", "x": 0, "y": -170, "w": 390, "text": "Current look, for reference.\nSystem font, 2-column hand grid, yellow pills. Everything is visible at once, nothing has weight." },
+    { "id": "note-deck", "x": 520, "y": -170, "w": 390, "text": "A · Deck\nCard-first and tactile: the black card is an object on the table, the hand is a fan you thumb through.\nWhy: feels like the box, the fan makes 10 cards fit without scrolling.\nTradeoff: long cards get tight, and the fan needs a swipe gesture to work." },
+    { "id": "note-gameshow", "x": 1040, "y": -170, "w": 390, "text": "B · Game show\nLoud condensed type, hard edges, offset shadows, a marquee scoreboard.\nWhy: built for a noisy room and the TV; the black card reads from across the sofa.\nTradeoff: the loudest option ages fastest, and long black cards fight the huge type." },
+    { "id": "note-editorial", "x": 1560, "y": -170, "w": 390, "text": "C · Editorial\nOne serif question, a numbered list for the hand, yellow only on the selection and the action.\nWhy: fastest to scan, calm between rounds, the writing is the star.\nTradeoff: least like a card game; the list is less fun to tap than cards." }
+  ],
+  "launch": { "view": "canvas" }
+}
