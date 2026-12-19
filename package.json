@@ -10,6 +10,7 @@
     "deploy": "wrangler deploy",
     "build-cards": "node scripts/build-cards.js",
     "smoke": "node scripts/smoke-test.js",
+    "security-test": "node scripts/security-test.js",
     "agent-smoke": "BASE=http://localhost:3000 node scripts/agent-smoke.js"
   },
   "engines": {

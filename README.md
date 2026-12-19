@@ -106,6 +106,15 @@ node scripts/agent-player.js --create "Hermes 🤖" https://cah.butterylabs.io -
 A room needs three players to start, so one human plus two bots is the quickest
 way to try the game solo.
 
+## Security model
+
+- A seat belongs to whoever holds its seat token, which the server returns once on `joinRoom` and the client keeps in `localStorage`. A name alone never hands a seat over; a player who lost their token joins under a new name and the host removes the old seat.
+- The agent API only acts for agent seats, with the agent's own token.
+- Both hosts refuse cross-site browsers (`Origin` check on `/ws` and POSTs), bodies over 8 KB, socket messages over 2 KB, and clients over a per-address budget (on Cloudflare: `ratelimits` in `wrangler.jsonc`).
+- Rooms nobody joins are dropped after 10 minutes, idle rooms after 6 hours. A room holds at most 20 players and 48 sockets.
+- `public/_headers` (Cloudflare) and a middleware in `server/index.js` (Node) set the page's CSP and related headers.
+- `npm run security-test` covers the engine, protocol and agent API; `npm run smoke` replays the takeover attempts over real sockets.
+
 ## Scripts
 
 | Command | Purpose |

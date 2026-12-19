@@ -49,7 +49,7 @@ function waitFor(socks, pred, timeout = 8000) {
 
   // 2. host sets packs + starts
   await wait(300);
-  const st = await new Promise(res => host.emit('updateSettings', { packs: PACKS, scoreToWin: 2 }, res));
+  const st = await new Promise(res => host.emit('updateSettings', { packs: PACKS, scoreToWin: 3 }, res));
   const started = await new Promise(res => host.emit('startGame', {}, res));
   if (!started.ok) throw new Error('start failed: ' + started.error);
 
@@ -92,6 +92,26 @@ function waitFor(socks, pred, timeout = 8000) {
   const bad = await new Promise(res => p2.emit('startGame', {}, res));
   if (!bad.error) throw new Error('non-host could start game!');
   console.log('✔ permission checks pass');
+
+  // 6. a name is not a key to a seat; the seat token is
+  const ask = (s, ev, data) => new Promise(res => s.emit(ev, data, res));
+  const thief = client('Thief');
+  const steal = await ask(thief, 'joinRoom', { code, name: 'Host' });
+  if (!steal.error || steal.playerId) throw new Error('host seat handed over by name! ' + JSON.stringify(steal));
+  if (!(await ask(thief, 'skipRound', {})).error) throw new Error('thief could act as host!');
+  const proto = await ask(thief, 'constructor', {});
+  if (proto.error !== 'Unknown event.' || proto.room) throw new Error('constructor leaked: ' + JSON.stringify(proto).slice(0, 80));
+  thief.close();
+  if (!host.connected) throw new Error('host was bumped off by the thief!');
+  if (!created.token) throw new Error('no seat token on create');
+  host.close();
+  const host2 = client('Host');
+  const back = await ask(host2, 'joinRoom', { code, name: 'Host', token: created.token });
+  if (!back.ok) throw new Error('host could not rejoin with the seat token: ' + back.error);
+  step='host rejoin wait'; await waitFor([host2], s => s.you && s.hostId === s.you.id);
+  const cross = await fetch(BASE + '/api/create', { method: 'POST', headers: { Origin: 'https://evil.example' } });
+  if (cross.status !== 403) throw new Error('cross-site create not refused: ' + cross.status);
+  console.log('✔ seat takeover, prototype dispatch and cross-site create are refused; token rejoin works');
 
   console.log('\nALL SMOKE TESTS PASSED');
   process.exit(0);

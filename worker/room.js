@@ -7,8 +7,11 @@ import game from '../server/game.js';
 import { handleEvent, handleClose } from '../server/protocol.js';
 import { handleAgent, createHost } from '../server/agent-routes.js';
 
-const IDLE_TTL = 6 * 3600e3;     // delete a room nobody has touched for 6 h
+const IDLE_TTL = 6 * 3600e3;     // delete a room nobody has touched for 6 h, open sockets or not
+const EMPTY_TTL = 10 * 60e3;     // delete a room that was created but never joined after 10 min
 const REAP_EVERY = 3600e3;
+const MAX_SOCKETS = 48;          // players (max 20) with a tab or two each, plus table screens
+const MAX_MESSAGE = 2048;        // the longest real message is a few picked cards
 
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
@@ -63,10 +66,11 @@ export class RoomDO {
 
   async alarm() {
     if (!this.room) return;
-    const idle = Date.now() - this.room.lastActivity > IDLE_TTL;
-    const anyAgent = [...this.room.players.values()].some(p => game.isPresent(p));
-    if (idle && !anyAgent && this.ctx.getWebSockets().length === 0) return this.destroy();
-    await this.ctx.storage.setAlarm(Date.now() + REAP_EVERY);
+    const quietFor = Date.now() - this.room.lastActivity;
+    const anyAgent = [...this.room.players.values()].some(p => p.agent && game.isPresent(p));
+    if (!this.room.players.size && quietFor > EMPTY_TTL) return this.destroy();
+    if (quietFor > IDLE_TTL && !anyAgent) return this.destroy();
+    await this.ctx.storage.setAlarm(Date.now() + (this.room.players.size ? REAP_EVERY : EMPTY_TTL));
   }
 
   // ---------------------------------------------------------------- transport context
@@ -122,13 +126,14 @@ export class RoomDO {
       const { code } = await request.json();
       this.room = game.newRoom(code);
       await this.save();
-      await this.ctx.storage.setAlarm(Date.now() + REAP_EVERY);
+      await this.ctx.storage.setAlarm(Date.now() + EMPTY_TTL + 1000);
       return json(200, { ok: true, code });
     }
 
     if (path === '/ws') {
       if (!this.room) return new Response('Room not found', { status: 404 });
       if (request.headers.get('Upgrade') !== 'websocket') return new Response('Expected WebSocket', { status: 426 });
+      if (this.ctx.getWebSockets().length >= MAX_SOCKETS) return new Response('Room is busy', { status: 503 });
       const pair = new WebSocketPair();
       const [client, server] = [pair[0], pair[1]];
       this.ctx.acceptWebSocket(server);
@@ -162,14 +167,18 @@ export class RoomDO {
 
   async webSocketMessage(ws, raw) {
     if (!this.room) { ws.close(1000, 'room closed'); return; }
+    if (typeof raw !== 'string') return;
+    if (raw.length > MAX_MESSAGE) { ws.close(1009, 'message too large'); return; }
     let msg;
     try { msg = JSON.parse(raw); } catch (e) { return; }
-    if (!msg || typeof msg !== 'object') return;
+    if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return;
     const att = ws.deserializeAttachment() || {};
     const conn = { ws, playerId: att.playerId || null, spectator: !!att.spectator };
     const res = handleEvent(this.transportCtx(), conn, msg.ev, msg.data);
     if (!conn.spectator && conn.playerId !== att.playerId) ws.serializeAttachment({ playerId: conn.playerId });
-    if (msg.id) { try { ws.send(JSON.stringify({ ack: msg.id, res })); } catch (e) { /* closing */ } }
+    const ackId = typeof msg.id === 'number' || (typeof msg.id === 'string' && msg.id.length <= 64) ? msg.id : null;
+    if (ackId) { try { ws.send(JSON.stringify({ ack: ackId, res })); } catch (e) { /* closing */ } }
+    if (res && res.error) return; // a refused event changed nothing, so there is nothing to write
     await this.afterChange();
   }
 

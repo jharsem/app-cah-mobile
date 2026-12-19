@@ -29,30 +29,42 @@ function hostOnly(ctx, conn, { orHostAway = false } = {}) {
 }
 
 const handlers = {
-  joinRoom(ctx, conn, { name } = {}) {
+  /**
+   * Take a seat. A new name gets a new seat and a secret seat token; coming back to an existing seat
+   * (reconnect, page reload, phone that switched networks) needs that token. The name alone never
+   * hands a seat over.
+   */
+  joinRoom(ctx, conn, { name, token } = {}) {
     const room = ctx.room;
-    name = String(name || '').trim().slice(0, 20);
+    name = game.cleanName(name);
     if (!name) return { error: 'Please enter a name.' };
-    const existing = [...room.players.values()].find(p => p.name.toLowerCase() === name.toLowerCase());
-    if (existing && existing.agentToken) return { error: 'That name is taken by an agent in this room.' };
-    if (existing && existing.connected && existing.id !== conn.playerId) {
-      // Same name from a new connection: assume a phone that switched networks and take over the seat.
-      ctx.disconnect(existing.id);
+    if (conn.spectator) return { error: 'This screen is watching the table. Reload to join as a player.' };
+    const current = conn.playerId ? room.players.get(conn.playerId) : null;
+    let player = game.playerByName(room, name);
+    if (current && player !== current) return { error: 'You are already in this room.' };
+    if (player && player !== current) {
+      if (player.agentToken) return { error: 'That name is taken by an agent in this room.' };
+      if (!game.safeEqual(token, player.seatToken)) return { error: 'That name is taken in this room. Pick another name.' };
+      if (player.connected) ctx.disconnect(player.id);
     }
-    const player = game.addPlayer(room, name);
+    if (!player) {
+      if (room.players.size >= game.MAX_PLAYERS) return { error: 'This room is full.' };
+      player = game.addPlayer(room, name);
+    }
     player.connected = true;
     // no host, or a bot holding the role while a human is here: the human takes it
     const host = room.hostId && room.players.get(room.hostId);
     if (!host || host.agent) room.hostId = player.id;
     ctx.attach(conn, player);
     ctx.broadcast();
-    return { ok: true, code: room.code };
+    return { ok: true, code: room.code, playerId: player.id, token: player.seatToken };
   },
 
-  /** TV mode: watch the table without a seat. */
+  /** TV mode: watch the table without a seat. Gets the public view only (no hands). */
   spectate(ctx, conn) {
+    if (conn.playerId) return { error: 'You are already seated in this room.' };
     ctx.attachSpectator(conn);
-    ctx.broadcast();
+    try { conn.ws.send(JSON.stringify({ ev: 'state', data: game.stateFor(ctx.room, null) })); } catch (e) { /* closing */ }
     return { ok: true, code: ctx.room.code };
   },
 
@@ -109,6 +121,7 @@ const handlers = {
 
   /** Any client may say the timer ran out; the engine checks the deadline itself. */
   timeUp(ctx, conn) {
+    if (!conn.spectator && !ctx.room.players.has(conn.playerId)) return { error: 'Not in a room.' };
     if (!game.timeUp(ctx.room)) return { ok: true, ignored: true };
     ctx.broadcast();
     return { ok: true };
@@ -177,13 +190,18 @@ const handlers = {
   },
 };
 
+// No prototype: the lookup must only ever find the events above, never Object.prototype members like "constructor".
+const HANDLERS = Object.assign(Object.create(null), handlers);
+
 /** Handle one client request. Always returns a result object for the ack. */
 function handleEvent(ctx, conn, ev, data) {
-  const fn = handlers[ev];
-  if (!fn) return { error: `Unknown event: ${ev}` };
+  const fn = typeof ev === 'string' && Object.prototype.hasOwnProperty.call(HANDLERS, ev) ? HANDLERS[ev] : null;
+  if (typeof fn !== 'function') return { error: 'Unknown event.' };
+  if (!data || typeof data !== 'object' || Array.isArray(data)) data = {};
   try {
-    return fn(ctx, conn, data || {}) || { ok: true };
+    return fn(ctx, conn, data) || { ok: true };
   } catch (e) {
+    console.error('handler error', ev, e);
     return { error: 'Something went wrong.' };
   }
 }
@@ -196,4 +214,4 @@ function handleClose(ctx, conn) {
   ctx.broadcast();
 }
 
-module.exports = { handleEvent, handleClose };
+module.exports = { handleEvent, handleClose, EVENTS: Object.keys(HANDLERS) };

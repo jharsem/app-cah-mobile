@@ -37,7 +37,8 @@ function payload(room, player) {
 function auth(room, playerId, token) {
   const player = room.players.get(String(playerId || ''));
   if (!player) return { error: 'You are not in that room.', status: 404 };
-  if (player.agentToken && player.agentToken !== token) {
+  // This API is for agent seats only: a browser player's id is public, so without a token check it would be a skeleton key.
+  if (!player.agentToken || !game.safeEqual(token, player.agentToken)) {
     return { error: 'Bad token — rejoin to get a new one.', status: 403 };
   }
   if (player.agent) player.lastSeen = Date.now();
@@ -54,7 +55,7 @@ function seatAgent(player) {
 /** Seat the agent that just created this (empty) room as its host. */
 function createHost(ctx, name) {
   const room = ctx.room;
-  name = String(name || '').trim().slice(0, 20);
+  name = game.cleanName(name);
   if (!name) return { status: 400, body: { ok: false, error: 'name is required' } };
   const player = game.addPlayer(room, name);
   room.hostId = player.id;
@@ -80,16 +81,14 @@ function authed(fn, { host = false, orHostAway = false } = {}) {
 const routes = {
   '/join': async (ctx, { body }) => {
     const room = ctx.room;
-    const name = String(body.name || '').trim().slice(0, 20);
+    const name = game.cleanName(body.name);
     if (!name) return fail(400, 'name is required');
-    let player = [...room.players.values()].find(p => p.name.toLowerCase() === name.toLowerCase());
+    let player = game.playerByName(room, name);
     if (player) {
-      if (player.agentToken) {
-        if (body.token !== player.agentToken) return fail(403, 'That name is taken in this room (agent token mismatch).');
-      } else if (player.connected) {
-        return fail(403, 'That name is taken in this room.');
-      }
+      // an agent may come back to its own seat with its token; a browser player's seat is never handed over by name
+      if (!player.agentToken || !game.safeEqual(body.token, player.agentToken)) return fail(403, 'That name is taken in this room.');
     } else {
+      if (room.players.size >= game.MAX_PLAYERS) return fail(403, 'This room is full.');
       player = game.addPlayer(room, name);
       if (!room.hostId) room.hostId = player.id;
     }
@@ -197,7 +196,7 @@ const routes = {
 
 /** Dispatch a request whose path is relative to /api/agent (e.g. '/state'). */
 async function handleAgent(ctx, path, req) {
-  const route = routes[path];
+  const route = typeof path === 'string' && Object.prototype.hasOwnProperty.call(routes, path) ? routes[path] : null;
   if (!route) return fail(404, 'Unknown endpoint.');
   return route(ctx, { query: req.query || {}, body: req.body || {} });
 }

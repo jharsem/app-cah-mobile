@@ -625,8 +625,9 @@
   // ---------------- session persistence (survives reloads & reconnects) ----------------
   let session = null;
   try { session = JSON.parse(localStorage.getItem('cah_session') || 'null'); } catch (e) { session = null; }
-  function saveSession(code, name) {
-    session = { code, name };
+  // token is the seat's secret from the server: it is what lets this phone back onto its seat
+  function saveSession(code, name, token) {
+    session = { code, name, token };
     localStorage.setItem('cah_session', JSON.stringify(session));
   }
   function clearSession() {
@@ -636,11 +637,12 @@
 
   function rejoin(reason) {
     if (!session || !session.code || !session.name) return;
-    socket.emit('joinRoom', { code: session.code, name: session.name }, (res) => {
+    socket.emit('joinRoom', { code: session.code, name: session.name, token: session.token }, (res) => {
       if (res && res.error) {
         clearSession();
         if (reason === 'load') show('#view-home');
       } else {
+        saveSession(session.code, session.name, res.token);
         loadPacks();
         if (reason === 'reconnect') toast('Reconnected!');
       }
@@ -700,7 +702,7 @@
     const n = getHomeName(); if (!n) return;
     socket.emit('createRoom', { name: n }, (res) => {
       if (res && res.error) return showHomeError(res.error);
-      saveSession(res.code, n);
+      saveSession(res.code, n, res.token);
       currentPackSelection = new Set();
       packSelectionSynced = false;
       loadPacks().then(() => syncPackSelection());
@@ -711,9 +713,11 @@
     const n = getHomeName(); if (!n) return;
     const code = $('#code-input').value.trim().toUpperCase();
     if (code.length !== 4) return showHomeError('Room code is 4 characters.');
-    socket.emit('joinRoom', { code, name: n }, (res) => {
+    // typing the same code and name again on this phone is a return to our own seat
+    const token = session && session.code === code && String(session.name || '').toLowerCase() === n.toLowerCase() ? session.token : undefined;
+    socket.emit('joinRoom', { code, name: n, token }, (res) => {
       if (res && res.error) return showHomeError(res.error);
-      saveSession(code, n);
+      saveSession(code, n, res.token);
       currentPackSelection = new Set();
       packSelectionSynced = false;
       loadPacks();

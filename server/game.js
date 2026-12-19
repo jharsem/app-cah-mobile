@@ -33,6 +33,26 @@ function newId() {
   return randomHex(8);
 }
 
+const MAX_PLAYERS = 20;
+const MAX_NAME = 20;
+
+/** Secret that proves a connection owns a seat. Returned once to the joiner, never part of any state view. */
+const newSeatToken = () => randomHex(16);
+
+/** Compare two secrets without bailing at the first differing character. Empty or non-string never matches. */
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || !a || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/** Display name: a plain string, control characters dropped, whitespace collapsed, capped. */
+function cleanName(name) {
+  if (typeof name !== 'string') return '';
+  return name.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_NAME).trim();
+}
+
 function randomCode() {
   let code = '';
   for (let j = 0; j < 4; j++) code += CODE_CHARS[randomInt(CODE_CHARS.length)];
@@ -123,6 +143,7 @@ function addPlayer(room, name) {
 
   const player = {
     id: newId(),
+    seatToken: newSeatToken(),
     name: name.trim(),
     hand: [],                // array of white card texts
     score: 0,
@@ -797,6 +818,11 @@ module.exports = {
   newRoom,
   randomCode,
   getRoom,
+  playerByName,
+  cleanName,
+  safeEqual,
+  MAX_PLAYERS,
+  MAX_NAME,
   isPresent,
   pickHost,
   canActAsHost,

@@ -75,14 +75,14 @@
           fetch(`${origin}/api/create`, { method: 'POST' }).then(r => r.json()).then(r => {
             if (!r.ok) return ack({ error: r.error || 'Could not create room.' });
             connect(r.code);
-            send('joinRoom', { name: data.name }, res => ack(res.error ? res : { ok: true, code: r.code }));
+            send('joinRoom', { name: data.name }, res => ack(res.error ? res : { ok: true, code: r.code, playerId: res.playerId, token: res.token }));
           }).catch(() => ack({ error: 'Could not create room.' }));
           return;
         }
         if (ev === 'joinRoom') {
           const c = String(data.code || '').trim().toUpperCase();
           connect(c);
-          send('joinRoom', { name: data.name }, res => {
+          send('joinRoom', { name: data.name, token: data.token }, res => {
             if (res.error && !(ws && ws.readyState === 1)) { /* socket already gone */ }
             ack(res);
           });
